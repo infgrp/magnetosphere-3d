@@ -60,7 +60,7 @@ export const SCENES: SceneDef[] = [
     title: "오로라 — 지자기 극을 둘러싼 빛의 고리",
     sub: "자기꼬리에 쌓인 전자가 자기력선을 따라 극지방으로 쏟아져 고도 100~400 km 의 산소·질소에 부딪혀 빛을 낸다. 그래서 오로라는 지리 극이 아니라 지자기 극을 둘러싼 타원 띠(오로라 타원)에서 보이고, 폭풍이 세질수록 띠가 적도 쪽으로 넓어진다.",
     chain: ["꼬리의 전자", "자기력선 따라 가속·낙하", "산소 · 질소와 충돌", "초록 557.7 nm · 빨강 630 nm", "Kp 클수록 남쪽까지"],
-    cams: [{ k: "space", label: "북극 상공 (우주)" }, { k: "south", label: "남극 상공" }, { k: "tromso", label: "지상: 트롬쇠" }, { k: "yellowknife", label: "지상: 옐로나이프" }, { k: "seoul", label: "지상: 서울" }],
+    cams: [{ k: "iss", label: "🛰 궤도에서 (ISS)" }, { k: "space", label: "북극 상공 (우주)" }, { k: "south", label: "남극 상공" }, { k: "tromso", label: "지상: 트롬쇠" }, { k: "yellowknife", label: "지상: 옐로나이프" }, { k: "seoul", label: "지상: 서울" }],
     explain: `
 <h3>빛깔과 높이</h3>
 <table class="mini"><tr><th>높이</th><th>빛</th><th>까닭</th></tr>

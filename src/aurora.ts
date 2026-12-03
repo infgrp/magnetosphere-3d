@@ -18,9 +18,19 @@ float ovalTh(float phi, float band) {
   float tp = 0.5 * (tpD + tpN) - 0.5 * (tpN - tpD) * cos(phi);
   float f = band < 0.5 ? 0.08 : band < 1.5 ? 0.34 : band < 2.5 ? 0.62 : 0.9;
   float th = te - f * (te - tp);
-  th += 0.009 * sin(phi * 7.0 + time * 0.19 + band * 2.1) + 0.005 * sin(phi * 19.0 - time * 0.33 + band * 1.3) + 0.002 * sin(phi * 53.0 + time * 0.8);
-  // 땅에서 볼 때: 커튼이 크게 S 자로 접히고 굽이친다 (소용돌이 · 주름)
-  th += gnd * (0.016 * sin(phi * 31.0 + time * 0.11 + band * 1.7) + 0.009 * sin(phi * 97.0 - time * 0.27 + band * 2.9) + 0.004 * sin(phi * 61.0 + time * 0.6));
+  if (gnd > 0.5) {
+    th += 0.009 * sin(phi * 7.0 + time * 0.19 + band * 2.1) + 0.005 * sin(phi * 19.0 - time * 0.33 + band * 1.3) + 0.002 * sin(phi * 53.0 + time * 0.8);
+    // 땅에서 볼 때: 커튼이 크게 S 자로 접히고 굽이친다 (소용돌이 · 주름)
+    th += 0.016 * sin(phi * 31.0 + time * 0.11 + band * 1.7) + 0.009 * sin(phi * 97.0 - time * 0.27 + band * 2.9) + 0.004 * sin(phi * 61.0 + time * 0.6);
+    return th;
+  }
+  // 우주에서: 비단 천처럼 완만하게 접히는 곡면 (높은 진동수 없이)
+  th += 0.011 * sin(phi * 3.0 + time * 0.07 + band * 1.9) + 0.007 * sin(phi * 7.0 - time * 0.13 + band * 2.7) + 0.0035 * sin(phi * 12.0 + time * 0.21 + band * 0.8);
+  // 자정 쪽 ‘서쪽으로 달리는 서지’: 극 쪽으로 부풀고 소용돌이처럼 말린다
+  float dm = phi - 3.1415926 - 0.25 * sin(time * 0.05);
+  float m = exp(-dm * dm / 0.28);
+  th -= m * (0.012 + 0.02 * band / 3.0);
+  th += m * 0.009 * sin(dm * 13.0 + time * 0.35 + band * 1.3);
   return th;
 }
 vec3 dirAt(float phi, float th, float hs) { float lat = 1.5707963 - th; return cos(lat) * cos(phi) * E1 + cos(lat) * sin(phi) * E2 + hs * sin(lat) * P; }
@@ -31,7 +41,7 @@ precision highp float;
 attribute vec3 position;
 uniform mat4 viewProjection; uniform float hScale; uniform float top;
 ${COMMON}
-varying float vH; varying float vU; varying float vBand; varying vec3 vW; varying float vI;
+varying float vH; varying float vU; varying float vBand; varying vec3 vW; varying float vI; varying vec3 vN;
 void main() {
   float u = position.x, h = position.y, band = mod(position.z, 10.0), hs = position.z >= 10.0 ? -1.0 : 1.0;
   float phi = u * 6.2831853;
@@ -39,6 +49,10 @@ void main() {
   float hkm = 95.0 + h * (top - 95.0);
   vec3 d = dirAt(phi, th, hs);
   vec3 w = d * (1.0 + hkm / ${RE_KM.toFixed(1)} * hScale);
+  // 커튼 면의 법선: 경도 방향 접선 × 위쪽
+  vec3 d2 = dirAt(phi + 0.002, ovalTh(phi + 0.002, band), hs);
+  vec3 nn = cross(d2 - d, d); float nl = length(nn);
+  vN = nl > 1e-12 ? nn / nl : vec3(0.0, 1.0, 0.0);
   vW = w; vH = h; vU = u; vBand = band;
   float mid = 0.5 - 0.5 * cos(phi);                          // 자정 쪽이 가장 밝다
   vI = (0.25 + 0.75 * pow(mid, 1.6)) * (band < 0.5 ? 0.75 : band < 1.5 ? 1.0 : band < 2.5 ? 0.6 : 0.4);
@@ -46,11 +60,36 @@ void main() {
 }`;
 Effect.ShadersStore.auroraFragmentShader = `
 precision highp float;
-varying float vH; varying float vU; varying float vBand; varying vec3 vW; varying float vI;
+varying float vH; varying float vU; varying float vBand; varying vec3 vW; varying float vI; varying vec3 vN;
 uniform float time; uniform vec3 sunDir; uniform float amt; uniform float storm; uniform float top; uniform float gnd; uniform vec3 camPos;
 float hash(float n) { return fract(sin(n) * 43758.5453123); }
 float noise(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(hash(i), hash(i + 1.0), f); }
 void main() {
+  if (gnd < 0.5) {
+    // ── 우주에서 본 커튼: 부드러운 곡면, 접힌 곳이 겹쳐 밝게 빛난다 ──
+    float hk = 95.0 + vH * (top - 95.0);
+    vec3 green = vec3(0.25, 1.0, 0.45), red = vec3(1.0, 0.14, 0.3), pink = vec3(1.0, 0.3, 0.75);
+    float g = exp(-pow((hk - 120.0) / 30.0, 2.0)) + 0.4 * exp(-max(0.0, hk - 120.0) / 55.0) * step(120.0, hk);
+    float rr = 0.4 * smoothstep(165.0, 240.0, hk) * exp(-max(0.0, hk - 250.0) / (110.0 + 130.0 * storm)) * (0.7 + 1.1 * storm);
+    float edge = exp(-pow((hk - 103.0) / 7.0, 2.0));
+    vec3 col = green * g + red * rr + vec3(0.55, 1.0, 0.35) * edge * 0.45 + pink * exp(-pow((hk - 96.0) / 5.0, 2.0)) * (0.25 + 0.9 * storm);
+    // 잔잔한 빛줄기와 천천히 움직이는 밝은 덩어리
+    float x = vU * 1800.0 + vBand * 37.0;
+    float rays = 0.55 + 0.45 * noise(x + time * 0.35) * (0.5 + 0.5 * noise(x * 0.27 - time * 0.5 + 7.0));
+    // 빛줄기마다 다른 키 → 윗자락이 술처럼 들쭉날쭉
+    float rt = 0.45 + 0.55 * noise(x * 0.35 + 11.0 + time * 0.12);
+    rays *= mix(0.3, 1.0, 1.0 - smoothstep(rt * 0.55, rt, vH));
+    float blob = 0.35 + 0.65 * smoothstep(0.15, 0.85, noise(vU * 46.0 + vBand * 3.0 - time * 0.08)) + 0.5 * pow(noise(vU * 130.0 - time * 0.3 + vBand), 6.0);
+    // 시선이 막을 비스듬히 지날수록 빛이 겹쳐 밝다 → 접힌 곳 · 가장자리가 빛나는 리본
+    vec3 v = normalize(vW - camPos);
+    float facing = abs(dot(vN, v));
+    float thick = clamp(0.32 / (facing + 0.1), 0.6, 3.0);
+    float day = dot(normalize(vW), sunDir), dark = smoothstep(0.18, -0.08, day);
+    float a = smoothstep(0.0, 0.03, vH) * (1.0 - smoothstep(0.85, 1.0, vH)) * rays * blob * thick * vI * dark;
+    vec3 o = col * a * amt * 1.15;
+    gl_FragColor = vec4(clamp(o, 0.0, 6.0), 1.0);
+    return;
+  }
   float hkm = 95.0 + vH * (top - 95.0);
   // 높이별 빛깔
   vec3 green = vec3(0.22, 1.0, 0.42), red = vec3(1.0, 0.16, 0.22), violet = vec3(0.62, 0.32, 1.0);
@@ -84,6 +123,38 @@ void main() {
   float a = bottom * rays * fold * pulse * vI * dark * (1.0 - smoothstep(0.92, 1.0, vH));
   vec3 o = col * a * amt;
   gl_FragColor = vec4(clamp(o, 0.0, 8.0), 1.0);   // 블룸이 NaN · 과다 값을 번지게 하지 않도록
+}`;
+
+/* 확산 오로라: 커튼 아래 · 사이를 채우는 은은한 빛의 띠 (위성 사진에서 타원 전체가 빛나 보이는 것) */
+Effect.ShadersStore.auroraGlowVertexShader = `
+precision highp float;
+attribute vec3 position;
+uniform mat4 viewProjection; uniform float hScale;
+${COMMON}
+varying float vU; varying float vV; varying vec3 vW;
+void main() {
+  float phi = position.x * 6.2831853, v = position.y, hs = position.z > 0.5 ? -1.0 : 1.0;
+  float te = ovalTh(phi, 0.0) + 0.035, tp = ovalTh(phi, 3.0) - 0.02;
+  vec3 d = dirAt(phi, mix(te, tp, v), hs);
+  vec3 w = d * (1.0 + 112.0 / ${RE_KM.toFixed(1)} * hScale);
+  vU = position.x; vV = v; vW = w;
+  gl_Position = viewProjection * vec4(w, 1.0);
+}`;
+Effect.ShadersStore.auroraGlowFragmentShader = `
+precision highp float;
+varying float vU; varying float vV; varying vec3 vW;
+uniform float time; uniform vec3 sunDir; uniform float amt; uniform float storm;
+float hash(float n) { return fract(sin(n) * 43758.5453123); }
+float noise(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(hash(i), hash(i + 1.0), f); }
+void main() {
+  float phi = vU * 6.2831853, mid = 0.5 - 0.5 * cos(phi);
+  float prof = exp(-pow((vV - 0.32) / 0.2, 2.0)) * smoothstep(0.0, 0.12, vV) * smoothstep(1.0, 0.75, vV);
+  // 맥동 오로라: 몇 초마다 켜졌다 꺼지는 조각들
+  float pch = 0.55 + 0.45 * noise(vU * 70.0 + vV * 9.0 - time * 0.05) * (0.6 + 0.4 * sin(time * 1.3 + hash(floor(vU * 70.0)) * 6.28));
+  vec3 col = mix(vec3(0.2, 1.0, 0.5), vec3(0.9, 0.25, 0.45), smoothstep(0.45, 0.95, vV) * (0.3 + 0.5 * storm));
+  float dark = smoothstep(0.18, -0.08, dot(normalize(vW), sunDir));
+  float a = prof * pch * (0.2 + 0.8 * pow(mid, 1.4)) * dark;
+  gl_FragColor = vec4(col * a * amt, 1.0);
 }`;
 
 /* 쏟아지는 전자: 꼬리에서 자기력선(r = L cos²λ)을 따라 타원으로 내려온다 */
@@ -137,6 +208,19 @@ export function makeAurora(scene: Scene): Aurora {
   mat.alphaMode = Constants.ALPHA_ADD; mat.disableDepthWrite = true; mat.backFaceCulling = false; mat.setVector3("sunDir", new Vector3(1, 0, 0));
   curtain.material = mat; curtain.alwaysSelectAsActiveMesh = true; curtain.isPickable = false;
 
+  // 확산 오로라 층 (우주 시점에서만)
+  const GU = 720, GV = 20, gp: number[] = [], gi: number[] = [];
+  for (const hemi of [0, 1]) {
+    const base = gp.length / 3;
+    for (let i = 0; i <= GU; i++) for (let j = 0; j <= GV; j++) gp.push(i / GU, j / GV, hemi);
+    for (let i = 0; i < GU; i++) for (let j = 0; j < GV; j++) { const a = base + i * (GV + 1) + j, b = a + GV + 1; gi.push(a, b, a + 1, a + 1, b, b + 1); }
+  }
+  const glow = new Mesh("auroraGlow", scene), gvd = new VertexData(); gvd.positions = gp; gvd.indices = gi; gvd.applyToMesh(glow);
+  glow.parent = curtain;
+  const gm = new ShaderMaterial("auroraGlowM", scene, { vertex: "auroraGlow", fragment: "auroraGlow" }, { attributes: ["position"], uniforms: u, needAlphaBlending: true });
+  gm.alphaMode = Constants.ALPHA_ADD; gm.disableDepthWrite = true; gm.backFaceCulling = false; gm.setVector3("sunDir", new Vector3(1, 0, 0));
+  glow.material = gm; glow.alwaysSelectAsActiveMesh = true; glow.isPickable = false;
+
   let seed = 5; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const NPp = 3500, pp: number[] = [], pc: number[] = [];
   for (let i = 0; i < NPp; i++) { pp.push(rnd(), rnd(), rnd() < 0.5 ? 1 : -1); pc.push(rnd(), rnd(), rnd(), 1); }
@@ -151,7 +235,9 @@ export function makeAurora(scene: Scene): Aurora {
     set(o) {
       const p: V3 = [Math.sin(o.psi), 0, Math.cos(o.psi)], e1: V3 = [Math.cos(o.psi), 0, -Math.sin(o.psi)], e2: V3 = [0, 1, 0];
       const ov = ovalLat(o.kp), storm = Math.max(0, Math.min(1, (o.kp - 4) / 5));
-      for (const m of [mat, pm]) {
+      glow.setEnabled(!o.ground);
+      gm.setFloat("hScale", o.hScale); gm.setFloat("storm", storm); gm.setFloat("amt", o.amt * (0.35 + 0.35 * Math.min(o.kp, 7) / 7));
+      for (const m of [mat, pm, gm]) {
         m.setVector3("P", W(p)); m.setVector3("E1", W(e1)); m.setVector3("E2", W(e2));
         m.setFloat("thD", ((90 - ov.day) * Math.PI) / 180); m.setFloat("thN", ((90 - ov.night) * Math.PI) / 180); m.setFloat("tpD", ((90 - ov.dayP) * Math.PI) / 180); m.setFloat("tpN", ((90 - ov.nightP) * Math.PI) / 180); m.setFloat("time", o.t); m.setFloat("gnd", o.ground ? 1 : 0);
       }

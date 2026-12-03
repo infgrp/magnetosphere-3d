@@ -255,7 +255,7 @@ function placeTags() {
   const camA = scene.activeCamera!, w = engine.getRenderWidth(), h = engine.getRenderHeight(), vp = camA.viewport.toGlobal(w, h), M = scene.getTransformMatrix();
   const sx = canvas.clientWidth / w, sy = canvas.clientHeight / h, fwd = camA.getForwardRay().direction;
   for (const t of tags) {
-    const p = t.near && scene.activeCamera === cam && cam.radius > 14 ? null : t.at();
+    const p = t.near && scene.activeCamera === cam && (cam.radius > 14 || st.curCam === "iss") ? null : t.at();
     if (!p || Vector3.Dot(p.subtract(camA.globalPosition), fwd) < 0) { t.el.style.display = "none"; continue; }
     // 지구 뒤에 숨은 것은 가린다
     const d = p.subtract(camA.globalPosition), L = d.length(), u = d.scale(1 / L), b = Vector3.Dot(camA.globalPosition.scale(-1), u);
@@ -318,6 +318,15 @@ function setCam(k: string, smooth = false) {
     case "magneto:tail": cam.target = new Vector3(-10, 0, 0); cam.alpha = Math.PI - 0.42; cam.beta = 1.2; cam.radius = 78; break;
     case "storm:near": cam.target = T0; cam.alpha = Math.PI / 2 + 0.5; cam.beta = 1.1; cam.radius = 30; break;
     case "aurora:space": case "storm:pole": fromDir(P.scale(Math.cos(0.5)).subtract(E1.scale(Math.sin(0.5))), 3.7); break;
+    case "aurora:iss": {
+      // 자정 쪽 타원 바로 남쪽 궤도에서 극 쪽을 비스듬히 본다: 커튼이 지평선 위로 선다
+      const la = ((ovalLat(st.kp).night + 4) * Math.PI) / 180, Pv = new Vector3(P.x, P.y, P.z), Ev = new Vector3(E1.x, E1.y, E1.z);
+      const T = Ev.scale(-Math.cos(la)).add(Pv.scale(Math.sin(la))).normalize().scale(1.04);
+      const up = T.normalizeToNew(), eq = Ev.scale(-Math.sin(la)).subtract(Pv.scale(Math.cos(la))).normalize();
+      cam.lowerRadiusLimit = 0.05;
+      fromDir(eq.scale(0.5).add(up.scale(0.2)), 0.55, T);
+      break;
+    }
     case "aurora:south": fromDir(P.scale(-Math.cos(0.5)).subtract(E1.scale(Math.sin(0.5))), 3.7); break;
     case "flare:chain": fromDir(new Vector3(-0.12, 0.8, 0.6), 270, new Vector3(68, 0, -30)); break;
     case "flare:sun": fromDir(new Vector3(-1, 0.22, 0.12), 78, new Vector3(FLARE.sunX, 0, 0)); break;
@@ -490,7 +499,7 @@ function updateScene(dt: number) {
     if (sk > 0.01) cam.targetScreenOffset.set((Math.random() - 0.5) * sk * cam.radius * 0.03, (Math.random() - 0.5) * sk * cam.radius * 0.03);
     else cam.targetScreenOffset.set(0, 0);
     fxState = { flash: Math.max(Math.exp(-(((fh - (st.curCam === "sun" ? FLARE.peak - FLARE.light : FLARE.peak)) / 0.022) ** 2)) * 0.55, 0), shock: sk, snow: st.curCam === "sun" ? Math.max(0, Math.min(1, (Math.log10(pfu) - 1) / 2.6)) : 0 };
-  } else fxState = null;
+  } else { fxState = null; if (flarePipe && m === "aurora") { flarePipe.bloomWeight = 0.75; flarePipe.bloomThreshold = 0.3; } }
   followGoal(dt);
   // ① 축 · 자석 · 나침반
   if (m === "dipole") {
@@ -811,7 +820,7 @@ function enter() {
   frame = frameAt(new Date(m === "storm" ? STORMS[st.storm.idx].t0.getTime() + st.storm.h * 3600e3 : m === "flare" ? FLARE.t0 + st.flare.h * 3600e3 : st.date));
   world.setFrame(frame);
   lineKey = ""; updateLines(true);
-  setFlarePipe(m === "flare");
+  setFlarePipe(m === "flare" || m === "aurora");
   director = false; camGoal = null; cam.targetScreenOffset.set(0, 0);
   pickCam(d.cams[0].k);
   if (camGoal) { const g = camGoal as { a: number; b: number; r: number; t: Vector3 }; cam.target = g.t; cam.alpha = g.a; cam.beta = g.b; cam.radius = g.r; camGoal = null; }
