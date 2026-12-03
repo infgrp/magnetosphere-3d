@@ -52,6 +52,8 @@ export interface Magneto {
   cut: boolean;
   rcAmt: number;           // 고리 전류 세기 (0 ~ 1)
   cmeX: number | null;     // CME 앞면 x (없으면 null)
+  /** CME 크기 배율 (없으면 거리로 어림) */
+  cmeK: number | null;
   R0: number;
   lineAlpha: number;
   setLineAlpha(a: number): void;
@@ -107,7 +109,7 @@ export function makeMagneto(scene: Scene): Magneto {
   const vis = { mp: true, bs: true, lines: true, wind: true, imf: true, rc: false, ps: true, cme: false, xline: false };
 
   const M: Magneto = {
-    wind: { v: 400, n: 5, by: 0, bz: -2 }, cut: false, rcAmt: 0.2, cmeX: null, R0: 10, lineAlpha: 1,
+    wind: { v: 400, n: 5, by: 0, bz: -2 }, cut: false, rcAmt: 0.2, cmeX: null, cmeK: null, R0: 10, lineAlpha: 1,
     meshes: { mp, bs },
     setShape(R0, tl) {
       M.R0 = R0; tailLen = tl;
@@ -213,7 +215,7 @@ export function makeMagneto(scene: Scene): Magneto {
       rcMat.setFloat("amt", 0.25 + 1.6 * M.rcAmt);
       rcMesh.rotation.y = -t * 0.15;                                       // 양이온은 서쪽으로 돈다
       rcNode.rotation.z = -cfgPsi;                                        // 쌍극자 축을 따라 기운다
-      if (M.cmeX !== null) { const k = Math.max(0.25, Math.min(1, M.cmeX / 160 + 0.35)); cme.position.set(M.cmeX + 4, 0, 0); cme.scaling.set(5 * k, 34 * k + 6, 34 * k + 6); cmeMat.setFloat("amt", 0.55); }
+      if (M.cmeX !== null) { const k = M.cmeK ?? Math.max(0.25, Math.min(1, M.cmeX / 160 + 0.35)); cme.position.set(M.cmeX + 4, 0, 0); cme.scaling.set(5 * k, 34 * k + 6, 34 * k + 6); cmeMat.setFloat("amt", 0.55); }
       cme.setEnabled(vis.cme && M.cmeX !== null);
       (xDay.material as StandardMaterial).emissiveColor = new Color3(1, 0.9, 0.4).scale(0.6 + 0.4 * Math.sin(t * 6));
     },

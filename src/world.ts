@@ -1,7 +1,7 @@
 /* 지구(실제 위성 영상) · 대기 · 태양(SDO 사진) · 별
  *  지구 텍스처: NASA Blue Marble(낮), Black Marble(밤 불빛), 구름 · 바다/육지 구분 (three.js 예제 저장소 판)
  *  태양: NASA SDO/AIA 171 Å 실제 사진 */
-import { Color3, Effect, Matrix, Mesh, Quaternion, Scene, ShaderMaterial, Texture, TransformNode, Vector3, VertexData, Constants } from "@babylonjs/core";
+import { Color3, Effect, Matrix, Mesh, Quaternion, RawTexture, Vector2, Scene, ShaderMaterial, Texture, TransformNode, Vector3, VertexData, Constants } from "@babylonjs/core";
 import type { Frame, V3 } from "./geo";
 
 /** GSM(오른손) → Babylon(왼손, y 위): (x, y, z) → (x, z, y) */
@@ -19,6 +19,17 @@ precision highp float;
 varying vec3 vN; varying vec3 vP; varying vec2 vUV;
 uniform sampler2D dayTex; uniform sampler2D nightTex; uniform sampler2D brcTex;
 uniform vec3 sunDir; uniform vec3 camPos; uniform float cloudShift; uniform float cloudAmt; uniform float lights; uniform float ghost; uniform vec3 aurora; uniform float rim;
+uniform sampler2D magTex; uniform float magMode; uniform float magAmt;
+uniform float haf0; uniform float pca; uniform float pcaLat; uniform vec3 magP;
+// 무지개(터보) 색표
+vec3 turbo(float t) {
+  t = clamp(t, 0.0, 1.0);
+  vec4 kr = vec4(0.13572138, 4.61539260, -42.66032258, 132.13108234), kg = vec4(0.09140261, 2.19418839, 4.84296658, -14.18503333), kb = vec4(0.10667330, 12.64194608, -60.58204836, 110.36276771);
+  vec2 kr2 = vec2(-152.94239396, 59.28637943), kg2 = vec2(4.27729857, 2.82956604), kb2 = vec2(-89.90310912, 27.34824973);
+  vec4 v4 = vec4(1.0, t, t * t, t * t * t); vec2 v2 = v4.zw * v4.z;
+  return vec3(dot(v4, kr) + dot(v2, kr2), dot(v4, kg) + dot(v2, kg2), dot(v4, kb) + dot(v2, kb2));
+}
+float contour(float q) { float w = fwidth(q) * 1.2; return 1.0 - smoothstep(0.0, w, abs(fract(q - 0.5) - 0.5)); }
 void main() {
   vec3 n = normalize(vN), v = normalize(camPos - vP);
   float ndl = dot(n, sunDir);
@@ -46,6 +57,30 @@ void main() {
   // 가장자리 대기
   float fr = pow(1.0 - max(dot(n, v), 0.0), 3.0);
   col += fr * vec3(0.30, 0.55, 1.0) * smoothstep(-0.25, 0.3, ndl) * 0.7 * rim;
+  // 지표 자기장 지도 (IGRF): 1 = 세기 F, 2 = 복각 I, 3 = 편각 D
+  if (magMode > 0.5) {
+    vec4 mg = texture2D(magTex, vUV);
+    float val, t, stp; vec3 cm;
+    if (magMode < 1.5) { val = mg.r; t = (val - 22000.0) / 44000.0; stp = 4000.0; cm = turbo(0.08 + 0.84 * t); }
+    else if (magMode < 2.5) { val = mg.g; t = val / 90.0; stp = 10.0; cm = mix(vec3(1.0), t > 0.0 ? vec3(0.95, 0.25, 0.2) : vec3(0.2, 0.45, 1.0), pow(abs(t), 0.7)); }
+    else { val = mg.b; t = clamp(val / 40.0, -1.0, 1.0); stp = 10.0; cm = mix(vec3(1.0), t > 0.0 ? vec3(0.95, 0.45, 0.15) : vec3(0.15, 0.75, 0.55), pow(abs(t), 0.6)); }
+    float ln = contour(val / stp), zero = magMode > 1.5 ? 1.0 - smoothstep(0.0, fwidth(val) * 2.0, abs(val)) : 0.0;
+    vec3 base = mix(col, col * 0.35 + cm * 0.75, magAmt);
+    col = base + (vec3(1.0) * ln * 0.55 + vec3(1.0, 0.9, 0.3) * zero * 1.4) * magAmt;
+  }
+  // 플레어: 낮 쪽 D 층의 HF 전파 흡수 (NOAA D-RAP: 영향 받는 가장 높은 주파수 ≈ haf0 · cos^0.75 χ)
+  if (haf0 > 0.5) {
+    float haf = haf0 * pow(max(ndl, 0.0), 0.75);
+    float a = smoothstep(2.0, 10.0, haf);
+    vec3 hc = mix(vec3(1.0, 0.85, 0.25), vec3(1.0, 0.15, 0.1), smoothstep(10.0, 30.0, haf));
+    col = mix(col, col * 0.7 + hc * 0.4, a * 0.5) + hc * contour(haf / 5.0) * a * 0.45;
+  }
+  // 양성자 비: 극관 흡수 (지자기 위도 pcaLat 보다 극 쪽, 낮 · 밤 모두)
+  if (pca > 0.01) {
+    float ml = degrees(asin(clamp(abs(dot(n, magP)), 0.0, 1.0)));
+    float a = smoothstep(pcaLat - 2.5, pcaLat + 2.5, ml) * pca;
+    col = mix(col, col * 0.5 + vec3(0.75, 0.3, 1.0) * 0.55, a * 0.75) + vec3(0.9, 0.5, 1.0) * (1.0 - smoothstep(0.0, 1.2, abs(ml - pcaLat))) * pca * 0.5;
+  }
   gl_FragColor = vec4(col, 1.0 - ghost);
 }`;
 
@@ -75,14 +110,25 @@ Effect.ShadersStore.sunVertexShader = `
 precision highp float; attribute vec3 position; attribute vec2 uv; uniform mat4 worldViewProjection; varying vec2 vUV;
 void main() { vUV = uv; gl_Position = worldViewProjection * vec4(position, 1.0); }`;
 Effect.ShadersStore.sunFragmentShader = `
-precision highp float; varying vec2 vUV; uniform sampler2D tex; uniform float glow;
+precision highp float; varying vec2 vUV; uniform sampler2D tex; uniform float glow; uniform float dsk; uniform float flare; uniform vec2 fpos; uniform float cme; uniform float time;
 void main() {
   vec2 q = vUV - 0.5; float r = length(q);
-  // 사진 영역(가운데 0.62 배)과 그 바깥 후광
-  vec2 st = q / 0.62 + 0.5;
-  vec3 img = texture2D(tex, st).rgb * smoothstep(0.5, 0.46, length(st - 0.5));
-  vec3 halo = vec3(1.0, 0.72, 0.35) * glow * (0.35 * exp(-r * 9.0) + 0.12 * exp(-r * 3.5));
-  gl_FragColor = vec4(img * 1.25 + halo, 1.0);
+  // 사진 영역(가운데 dsk 배)과 그 바깥 후광
+  vec2 st = q / dsk + 0.5;
+  float inDisk = smoothstep(0.5, 0.46, length(st - 0.5));
+  vec3 img = texture2D(tex, st).rgb * inDisk;
+  float rd = r / (dsk * 0.5);                                         // 원반 반지름 단위
+  vec3 halo = vec3(1.0, 0.72, 0.35) * glow * (0.35 * exp(-rd * 2.8) + 0.12 * exp(-rd * 1.1)) * (1.0 + 2.5 * flare);
+  // 플레어: 활동 영역의 두 줄기 리본 + 원반 전체가 밝아짐 + 번짐
+  vec2 d = (st - 0.5) * 2.0 - fpos;
+  vec2 dr = mat2(0.8, -0.6, 0.6, 0.8) * d;
+  float rib = exp(-pow((abs(dr.y) - 0.022 - 0.03 * flare) / 0.008, 2.0)) * exp(-pow(dr.x / 0.06, 2.0));
+  float core = exp(-dot(d, d) / 0.0012) + 0.35 * exp(-dot(d, d) / 0.012);
+  vec3 fl = vec3(1.0, 0.95, 0.85) * (rib * 3.0 + core * 2.2) * flare * inDisk + vec3(1.0, 0.85, 0.6) * flare * 0.25 * exp(-dot(d, d) / 0.08);
+  // 할로 CME: 태양을 둘러싸며 퍼지는 고리 (코로나그래프에서 보이는 모습)
+  float ring = cme > 0.0 ? exp(-pow((rd - cme) / (0.12 + 0.18 * cme), 2.0)) * smoothstep(1.0, 1.25, rd) * (0.6 + 0.4 * sin(atan(q.y, q.x) * 7.0 + time * 0.3)) : 0.0;
+  vec3 cm = vec3(1.0, 0.8, 0.55) * ring * 0.9 / (0.6 + cme * 0.35);
+  gl_FragColor = vec4(img * (1.25 + 0.5 * flare) + halo + fl + cm, 1.0);
 }`;
 
 Effect.ShadersStore.starsVertexShader = `
@@ -115,6 +161,10 @@ function sphere(name: string, scene: Scene, nu = 256, nv = 128) {
 export interface World {
   earth: TransformNode; earthMesh: Mesh; earthMat: ShaderMaterial; atmo: Mesh; sun: Mesh; stars: Mesh;
   setFrame(f: Frame): void;
+  /** 태양: 플레어 세기 · 원반 위 자리(원반 반지름 단위, 동쪽 −x) · 할로 CME 고리 반지름 · 사진 (171 / 304 Å) · 판 크기 배율 */
+  setSun(o: { flare: number; fpos: [number, number]; cme: number; band: 171 | 304; scale: number; t: number }): void;
+  /** IGRF 지표 지도 (360×180, F · I · D · H) */
+  setMagMap(m: Float32Array): void;
   /** 지구 고정 좌표(위도·경도·높이 Re) → 장면 좌표 */
   site(lat: number, lon: number, h?: number): Vector3;
   tick(camPos: Vector3, tSec: number): void;
@@ -125,10 +175,12 @@ export function makeWorld(scene: Scene): World {
   const earthMesh = sphere("earth", scene); earthMesh.parent = earth;
   const tex = (f: string) => { const t = new Texture(BASE + "tex/" + f, scene, false, true, Texture.TRILINEAR_SAMPLINGMODE); t.anisotropicFilteringLevel = 8; t.wrapU = Texture.WRAP_ADDRESSMODE; t.wrapV = Texture.CLAMP_ADDRESSMODE; return t; };
   const earthMat = new ShaderMaterial("earthM", scene, { vertex: "earth", fragment: "earth" }, {
-    attributes: ["position", "normal", "uv"], uniforms: ["world", "worldViewProjection", "sunDir", "camPos", "cloudShift", "cloudAmt", "lights", "ghost", "aurora", "rim"], samplers: ["dayTex", "nightTex", "brcTex"],
+    attributes: ["position", "normal", "uv"], uniforms: ["world", "worldViewProjection", "sunDir", "camPos", "cloudShift", "cloudAmt", "lights", "ghost", "aurora", "rim", "magMode", "magAmt", "haf0", "pca", "pcaLat", "magP"], samplers: ["dayTex", "nightTex", "brcTex", "magTex"],
   });
   earthMat.setTexture("dayTex", tex("earth_day_4096.jpg")); earthMat.setTexture("nightTex", tex("earth_night_4096.jpg")); earthMat.setTexture("brcTex", tex("earth_brc_4096.jpg"));
   earthMat.setVector3("sunDir", new Vector3(1, 0, 0)); earthMat.setFloat("cloudAmt", 1); earthMat.setFloat("lights", 1); earthMat.setFloat("rim", 1); earthMat.setFloat("ghost", 0); earthMat.setColor3("aurora", Color3.Black());
+  earthMat.setFloat("magMode", 0); earthMat.setFloat("magAmt", 0.8); earthMat.setFloat("haf0", 0); earthMat.setFloat("pca", 0); earthMat.setFloat("pcaLat", 60); earthMat.setVector3("magP", new Vector3(0, 1, 0));
+  earthMat.setTexture("magTex", RawTexture.CreateRGBATexture(new Float32Array(4), 1, 1, scene, false, false, Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT));
   earthMesh.material = earthMat;
 
   const atmo = sphere("atmo", scene, 96, 48); atmo.scaling.setAll(1.07); atmo.isPickable = false;
@@ -139,8 +191,9 @@ export function makeWorld(scene: Scene): World {
 
   // 태양 (축척 아님: 실제로는 23 500 Re 떨어져 있고 지름 218 Re)
   const sun = Mesh.CreatePlane("sun", 26, scene); sun.position.set(170, 0, 0); sun.billboardMode = Mesh.BILLBOARDMODE_ALL; sun.isPickable = false;
-  const sm = new ShaderMaterial("sunM", scene, { vertex: "sun", fragment: "sun" }, { attributes: ["position", "uv"], uniforms: ["worldViewProjection", "glow"], samplers: ["tex"], needAlphaBlending: true });
-  sm.alphaMode = Constants.ALPHA_ADD; sm.disableDepthWrite = true; sm.backFaceCulling = false; sm.setTexture("tex", tex("sun_aia171.jpg")); sm.setFloat("glow", 1);
+  const sm = new ShaderMaterial("sunM", scene, { vertex: "sun", fragment: "sun" }, { attributes: ["position", "uv"], uniforms: ["worldViewProjection", "glow", "dsk", "flare", "fpos", "cme", "time"], samplers: ["tex"], needAlphaBlending: true });
+  sm.alphaMode = Constants.ALPHA_ADD; sm.disableDepthWrite = true; sm.backFaceCulling = false; const t171 = tex("sun_aia171.jpg"); sm.setTexture("tex", t171); sm.setFloat("glow", 1); sm.setFloat("dsk", 0.62); sm.setFloat("flare", 0); sm.setFloat("cme", 0);
+  const sunTex = { a171: t171, a304: tex("sun_aia304.jpg") };
   sun.material = sm;
 
   // 별: 밝기 분포가 실제처럼 (어두운 별이 훨씬 많다)
@@ -168,6 +221,14 @@ export function makeWorld(scene: Scene): World {
       const mb = Matrix.FromValues(Q[0][0], Q[1][0], Q[2][0], 0, Q[0][1], Q[1][1], Q[2][1], 0, Q[0][2], Q[1][2], Q[2][2], 0, 0, 0, 0, 1);
       earth.rotationQuaternion = Quaternion.FromRotationMatrix(mb);
       earth.computeWorldMatrix(true);
+    },
+    setSun(o) {
+      sun.scaling.setAll(o.scale); sm.setFloat("dsk", 0.62 / o.scale); sm.setFloat("flare", o.flare); sm.setFloat("cme", o.cme); sm.setFloat("time", o.t);
+      sm.setVector2("fpos", new Vector2(o.fpos[0], o.fpos[1])); sm.setTexture("tex", o.band === 304 ? sunTex.a304 : sunTex.a171);
+    },
+    setMagMap(m) {
+      const lin = scene.getEngine().getCaps().textureFloatLinearFiltering;
+      earthMat.setTexture("magTex", RawTexture.CreateRGBATexture(m, 360, 180, scene, false, false, lin ? Texture.BILINEAR_SAMPLINGMODE : Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT));
     },
     site(lat, lon, h = 0) {
       const la = (lat * Math.PI) / 180, lo = (lon * Math.PI) / 180, r = 1 + h;

@@ -46,16 +46,35 @@ const moderate: Prof = h => {
   return { v, n, bz, by: 4 * Math.sin(a) };
 };
 
-function build(name: string, t0: Date, hours: number, prof: Prof, shock: number, note: string): StormSeries {
+/* 2003-10-28 09:51 UT (X17.2 플레어 시작)을 0 시로. 10-29 06:11 UT(τ = 20.33) CME 충격파 도착 — 태양에서 19 시간 만에 (약 2000 km/s).
+   ACE 관측: 충격파 뒤 속력 1800~1900 km/s, IMF Bz 가 −30 nT 아래로 몇 시간씩 두 번. Dst: 29일 23 UT 무렵 −353 nT */
+export const HALLOWEEN_SHOCK = 20.33;
+const halloween: Prof = h => {
+  const s = HALLOWEEN_SHOCK;
+  if (h < s) return { v: 470 + 20 * Math.sin(h * 0.4), n: 5 + Math.sin(h), bz: 2 * Math.sin(h * 0.9), by: 3 };
+  const a = h - s;
+  const v = a < 0.15 ? lerp(480, 1850, a / 0.15) : a < 12 ? lerp(1850, 1350, (a - 0.15) / 11.85) : lerp(1350, 1000, (a - 12) / 20);
+  const n = a < 0.2 ? lerp(5, 22, a / 0.2) : a < 3 ? 22 - 4 * a + 4 * Math.sin(a * 3) : lerp(10, 4, (a - 3) / 20);
+  let bz: number;
+  if (a < 0.6) bz = 12 * Math.sin(a * 6);
+  else if (a < 4) bz = -30 + 7 * Math.sin(a * 2.3) + 4 * Math.sin(a * 5.3);
+  else if (a < 9.5) bz = lerp(-14, 2, (a - 4) / 3) + 6 * Math.sin(a * 1.9);
+  else if (a < 17) bz = -33 + 6 * Math.sin(a * 1.4) + 4 * Math.sin(a * 4.4);
+  else bz = lerp(-15, 1, (a - 17) / 5) + 3 * Math.sin(a * 1.2);
+  return { v, n, bz, by: 15 * Math.sin(a * 0.6) };
+};
+
+/** sat: 태양풍 전기장의 포화 (mV/m) — 아주 센 폭풍에서는 자기권으로 들어가는 에너지가 VBs 에 비례하지 않고 포화된다 */
+function build(name: string, t0: Date, hours: number, prof: Prof, shock: number, note: string, sat = Infinity): StormSeries {
   const dt = 0.05, N = Math.round(hours / dt) + 1;
   const S: StormSeries = { name, t0, hours, dt, v: [], n: [], bz: [], P: [], R0: [], dst: [], kp: [], outer: [], lshift: [], slot: [], tail: [], shock, note };
   let dstS = 0, outer = 1, lsh = 0, slot = 0, prevDst = 0, minDst = 0;
   for (let i = 0; i < N; i++) {
     const h = i * dt, w = prof(h), P = pdyn(w.n, w.v), R0 = shueR0(P, w.bz);
-    const VBs = (w.v * Math.max(0, -w.bz)) / 1000;
+    const VBs0 = (w.v * Math.max(0, -w.bz)) / 1000, VBs = VBs0 / (1 + VBs0 / sat);
     const Q = VBs > 0.5 ? -4.4 * (VBs - 0.5) : 0;
     dstS += (Q - dstS / 7.7) * dt;
-    const dst = dstS + 15.8 * Math.sqrt(P) - 20;
+    const dst = dstS + 15.8 * Math.sqrt(Math.min(P, 25)) - 20;
     const kp = Math.min(9, Math.max(0, 0.7 + 1.45 * Math.sqrt(VBs) + 0.25 * Math.sqrt(P)));
     // 외부 띠: Dst 가 내려가는 동안(주상) 비고, 다시 오르는 회복기에 세게 차오른다
     const falling = dst < prevDst - 0.4 && dst < -30;
@@ -77,6 +96,8 @@ function build(name: string, t0: Date, hours: number, prof: Prof, shock: number,
 export const STORMS = [
   build("2024년 5월 10–11일 ‘개넌’ 대폭풍 (근사)", new Date(Date.UTC(2024, 4, 10, 11)), 72, gannon, 6.1,
     "G5(가장 센 단계). 실제 관측: 17:05 UT 충격파 도착, Kp 9, Dst 최저 −412 nT. 우리나라·일본·중국 남부에서도 붉은 오로라가 관측됐다."),
+  build("2003년 10월 29일 ‘핼러윈’ 폭풍 — X17.2 플레어의 CME", new Date(Date.UTC(2003, 9, 28, 9, 51)), 52, halloween, HALLOWEEN_SHOCK,
+    "10월 28일 X17.2 플레어 뒤 19 시간 만에 CME 가 도착 (역대 가장 빠른 축). 태양풍 약 1850 km/s, Kp 9, Dst 최저 −353 nT. 스웨덴 말뫼 정전, 위성 고장, 항공기 항로 변경.", 26),
   build("보통 폭풍 (G2 쯤)", new Date(Date.UTC(2025, 2, 21, 0)), 60, moderate, 6, "남쪽 IMF 가 몇 시간 이어지는 흔한 폭풍. Dst 최저 약 −100 nT."),
 ];
 

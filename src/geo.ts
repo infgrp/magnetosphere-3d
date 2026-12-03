@@ -5,14 +5,28 @@
  *  태양은 언제나 +x 쪽에 있고, 지구는 이 틀 안에서 실제 시각에 맞게 자전한다.
  *  쌍극자 기울기 ψ : 자기 북극 축이 태양 쪽으로 기운 각 (하루·한 해 동안 ±35° 안에서 변한다). */
 import * as A from "astronomy-engine";
+import { coeffsAt, decimalYear, dipoleOf, eccentricCenter, type GH } from "./igrf";
 
 export type V3 = [number, number, number];
 const D2R = Math.PI / 180;
 
-/** 지자기 북극(쌍극자 축이 북반구 지표와 만나는 점) — IGRF-14, 2025년 값 */
-export const GEOMAG_POLE = { lat: 80.85, lon: -72.68 };
-/** 편심 쌍극자: 쌍극자 중심이 지구 중심에서 약 570 km 떨어져 있다 (태평양 서쪽) → 남대서양 이상대(SAA) */
-export const ECC_DIPOLE = { km: 570, lat: 22.5, lon: 141 };
+/** 지자기 북극(쌍극자 축이 북반구 지표와 만나는 점) — IGRF-14 1차 계수에서 날짜마다 계산 (2025: 80.8°N, 72.8°W) */
+export const GEOMAG_POLE = { lat: 80.8, lon: -72.8 };
+/** 편심 쌍극자 중심 — IGRF 2차 계수에서 계산 (2025: 약 600 km, 서태평양 쪽) → 남대서양 이상대(SAA) */
+export const ECC_DIPOLE = { km: 605, lat: 22.8, lon: 135.3 };
+
+/** 그 해의 IGRF 계수 (0.05 년 단위로 캐시) */
+let ghCache: GH | null = null;
+export function ghAt(date: Date): GH {
+  const y = Math.round(decimalYear(date) * 20) / 20;
+  if (!ghCache || ghCache.year !== y) {
+    ghCache = coeffsAt(y);
+    const d = dipoleOf(ghCache); GEOMAG_POLE.lat = d.lat; GEOMAG_POLE.lon = d.lon;
+    const e = eccentricCenter(ghCache), r = Math.hypot(e[0], e[1], e[2]);
+    ECC_DIPOLE.km = r * 6371.2; ECC_DIPOLE.lat = (Math.asin(e[2] / r) * 180) / Math.PI; ECC_DIPOLE.lon = (Math.atan2(e[1], e[0]) * 180) / Math.PI;
+  }
+  return ghCache;
+}
 export const RE_KM = 6371.2;
 
 export const llToEcef = (latDeg: number, lonDeg: number, r = 1): V3 => {
@@ -28,6 +42,8 @@ export interface Frame {
   M: V3[];
   /** 쌍극자 기울기 (라디안) */
   psi: number;
+  /** 그 날의 IGRF 계수 */
+  gh: GH;
   /** 지리 북극(자전축) 방향 (GSM) */
   spin: V3;
   /** 태양이 머리 위에 있는 곳 */
@@ -36,6 +52,7 @@ export interface Frame {
 }
 
 export function frameAt(date: Date): Frame {
+  const gh = ghAt(date);
   const t = A.MakeTime(date);
   const gast = A.SiderealTime(t) * 15 * D2R;                       // 그리니치 시태양시 각
   const eqd2eqj = A.Rotation_EQD_EQJ(t);
@@ -54,7 +71,7 @@ export function frameAt(date: Date): Frame {
   const M = [xg, yg, zg].map(b => E.map(e => dot(b, e)) as V3);
   const spin: V3 = [M[0][2], M[1][2], M[2][2]];
   const sun: V3 = [M[0][0], M[0][1], M[0][2]];                      // 태양 방향 (지구 고정 좌표)
-  return { M, psi: Math.asin(Math.max(-1, Math.min(1, pd))), spin, subsolar: { lat: Math.asin(sun[2]) / D2R, lon: Math.atan2(sun[1], sun[0]) / D2R }, date };
+  return { gh, M, psi: Math.asin(Math.max(-1, Math.min(1, pd))), spin, subsolar: { lat: Math.asin(sun[2]) / D2R, lon: Math.atan2(sun[1], sun[0]) / D2R }, date };
 }
 
 export const ecefToGsm = (f: Frame, v: V3): V3 => [dot(f.M[0], v), dot(f.M[1], v), dot(f.M[2], v)];

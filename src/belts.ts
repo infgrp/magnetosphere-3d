@@ -5,52 +5,77 @@
  *   ② 자기장이 센 극 쪽으로 가다 거울점에서 되튄다 (되튐 운동)  — 거울점 위도 λm 은 적도 피치각 α 로 정해진다:
  *        sin²α = cos⁶λm / √(1 + 3 sin²λm)
  *   ③ 자기장의 기울기와 곡률 때문에 옆으로 흘러 지구를 한 바퀴 돈다 (표류): 전자는 동쪽, 양성자는 서쪽 */
-import { Vector4, Color3, Constants, Effect, Mesh, MeshBuilder, Scene, ShaderMaterial, Vector3, VertexData, type LinesMesh, StandardMaterial } from "@babylonjs/core";
+import { Vector4, Color3, Constants, Effect, Mesh, MeshBuilder, RawTexture, Scene, ShaderMaterial, Texture, Vector3, VertexData, type LinesMesh, StandardMaterial } from "@babylonjs/core";
+import { SH, type ShellResult } from "./shellSpec";
 import type { V3 } from "./geo";
 import { W } from "./world";
 
+/* 갇힌 입자 구름: IGRF 표류 껍질 표(magWorker)를 따라 움직인다
+ *  posTex: 행 = (L, 자기 경도) 자기력선 하나, 열 = 남쪽 끝 → 북쪽 끝 64 점 (ECEF xyz, |B|)
+ *  mirTex: 행 = 같은 자기력선, 열 = 거울점 세기 Bm 단계 → (남 거울점 위치, 북 거울점 위치, 남 손실, 북 손실)
+ *  입자: L · Bm 단계는 지키고(단열 불변량), 자기 경도는 표류로 바뀌며, 두 거울점 사이를 되튄다 */
 Effect.ShadersStore.beltVertexShader = `
 precision highp float;
 attribute vec3 position; attribute vec4 color;
-uniform mat4 viewProjection; uniform float time; uniform vec3 P; uniform vec3 E1; uniform vec3 E2; uniform vec3 C;
+uniform mat4 viewProjection; uniform float time; uniform vec3 R0; uniform vec3 R1; uniform vec3 R2;
+uniform sampler2D posTex; uniform sampler2D mirTex; uniform float NS; uniform float NM; uniform float NL; uniform float NLON; uniform float NROW; uniform float lnLmin; uniform float lnLr;
 uniform float px; uniform vec4 amp; uniform float lshift; uniform float speed;
 varying vec3 vCol; varying float vA;
+vec4 pT(float i, float row) { return texture2D(posTex, vec2((i + 0.5) / NS, (row + 0.5) / NROW)); }
+vec4 mT(float j, float row) { return texture2D(mirTex, vec2((j + 0.5) / NM, (row + 0.5) / NROW)); }
+vec3 along(float row, float lev, float bph, out float lost, out float side) {
+  float j0 = floor(lev);
+  vec4 m = mix(mT(j0, row), mT(min(j0 + 1.0, NM - 1.0), row), lev - j0);
+  float sb = sin(bph);
+  float s = mix(m.x, m.y, 0.5 + 0.5 * sb);
+  float i0 = floor(s);
+  vec3 p = mix(pT(i0, row).xyz, pT(min(i0 + 1.0, NS - 1.0), row).xyz, s - i0);
+  lost = max(m.z, m.w) > 1.5 ? 2.0 : (sb < 0.0 ? m.z : m.w);
+  side = abs(sb);
+  return p;
+}
 void main() {
-  float L = position.x, lm = position.y, ph = position.z, phi0 = color.x, sp = color.y, rn = color.z;
+  float L = position.x, lev = position.y * (NM - 1.0), ph = position.z, lon0 = color.x, sp = color.y, rn = color.z;
   float a = sp < 0.5 ? amp.x : (sp < 1.5 ? amp.y : amp.z);
   if (sp > 0.5 && sp < 1.5) L = mix(L, 3.2 + (L - 3.2) * 0.75, lshift);
+  float li = clamp((log(L) - lnLmin) / lnLr * (NL - 1.0), 0.0, NL - 1.0);
+  float lr = min(NL - 1.0, floor(li + fract(rn * 7.31)));          // 이웃 껍질로 확률적으로 나눠 매끈하게
   float isE = step(0.5, sp);
-  float wb = mix(1.3, 3.2, isE) / L;                       // 되튐: 전자가 훨씬 빠르다 (화면용으로 줄임)
-  float wd = mix(-0.035, 0.06, isE) * L;                   // 표류: 전자 동쪽(+), 양성자 서쪽(−)
-  float lam = lm * sin(time * speed * wb + ph);
-  float phi = phi0 + time * speed * wd;
-  float cl = cos(lam), r = L * cl * cl;
-  vec3 p = C + r * (cl * cos(phi) * E1 + cl * sin(phi) * E2 + sin(lam) * P);
-  vec4 q = viewProjection * vec4(p, 1.0);
+  float wb = mix(1.3, 3.2, isE) / L;                                  // 되튐 (전자가 빠르다 · 화면용으로 줄임)
+  float wd = mix(-0.035, 0.06, isE) * L;                              // 표류: 전자 동쪽(+) · 양성자 서쪽(−)
+  float lon = fract(lon0 + time * speed * wd / 6.2831853) * NLON;
+  float l0 = floor(lon), lf = lon - l0, l1 = mod(l0 + 1.0, NLON);
+  float bph = time * speed * wb + ph, la, lb, sa, sb;
+  vec3 ea = along(lr * NLON + l0, lev, bph, la, sa), eb = along(lr * NLON + l1, lev, bph, lb, sb);
+  vec3 e = mix(ea, eb, lf);
+  e *= 1.0 + (fract(rn * 13.7) - 0.5) * lnLr / (NL - 1.0) * 0.9;     // 껍질 사이 틈 메우기
+  vec3 w = e.x * R0 + e.y * R1 + e.z * R2;
+  vec4 q = viewProjection * vec4(w, 1.0);
   gl_Position = q;
-  float on = step(rn, min(a, 1.0));
-  gl_PointSize = on * px * color.w * clamp(26.0 / q.w, 0.6, 4.0);
+  float valid = step(max(la, lb), 1.5);
+  float on = step(rn, min(a, 1.0)) * valid;
+  // 거울점이 대기(100 km)보다 아래인 쪽 끝 = 대기로 떨어지는 입자 (남대서양 이상대에서 많다)
+  float alt = length(e) - 1.0;
+  float spark = mix(la, lb, lf) > 0.5 ? smoothstep(0.03, 0.004, alt) : 0.0;
+  gl_PointSize = on * px * color.w * clamp(26.0 / q.w, 0.6, 4.0) * (1.0 + 0.25 * spark);
   vec3 cIn = vec3(1.0, 0.38, 0.2) * 0.42, cOut = mix(vec3(0.3, 0.62, 1.0), vec3(0.62, 0.45, 1.0), rn), cSlot = vec3(0.55, 0.95, 1.0);
-  vCol = sp < 0.5 ? cIn : (sp < 1.5 ? cOut : cSlot);
+  vCol = mix(sp < 0.5 ? cIn : (sp < 1.5 ? cOut : cSlot), vec3(1.0, 0.95, 0.55) * 1.6, spark);
   vA = on * (0.55 + 0.45 * max(1.0, a));
 }`;
 Effect.ShadersStore.beltFragmentShader = `
 precision highp float; varying vec3 vCol; varying float vA; uniform float amt;
 void main() { vec2 q = gl_PointCoord - 0.5; float a = smoothstep(0.5, 0.0, length(q)); gl_FragColor = vec4(vCol * a * vA * amt, 1.0); }`;
 
-/** 적도 피치각 → 거울점 위도 */
-function mirrorLat(alphaEq: number) {
-  const s2 = Math.sin(alphaEq) ** 2;
-  let lo = 0, hi = 1.5;
-  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2, sl = Math.sin(m), v = Math.cos(m) ** 6 / Math.sqrt(1 + 3 * sl * sl); if (v > s2) lo = m; else hi = m; }
-  return (lo + hi) / 2;
-}
-
 export interface Particle { q: number; pos: V3; vel: V3; trail: Vector3[]; line: LinesMesh | null; ball: Mesh; color: Color3; tAcc: number; L: number; alpha: number; laps: number; lastPhi: number; tPhi: number; bounces: number; lastSgn: number; tB: number; driftT: number; bounceT: number; gyroT: number }
 
 export interface Belts {
   mesh: Mesh; mat: ShaderMaterial;
   setBasis(psi: number, ecc: V3): void;
+  /** IGRF 표류 껍질 표를 받는다 (워커 결과) */
+  setShells(r: ShellResult): void;
+  /** 지구 고정(ECEF) → GSM 회전 */
+  setEcef(M: V3[]): void;
+  ready: boolean;
   tick(t: number): void;
   amp: { inner: number; outer: number; slot: number }; lshift: number; speed: number;
   particles: Particle[];
@@ -66,26 +91,26 @@ const K = 300;           // |q/m|·B₀ (화면용: 회전 반지름을 크게 �
 export function makeBelts(scene: Scene): Belts {
   let seed = 3; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(2 * Math.PI * rnd());
-  const pos: number[] = [], col: number[] = [];
+  // 입자: (L, 거울점 단계 j, 되튐 위상) + (처음 자기 경도, 종류, 난수, 크기). j 는 껍질 표가 오면 채운다
+  const pos: number[] = [], col: number[] = [], alphas: number[] = [];
   const add = (n: number, sp: number, Lf: () => number, pancake: number) => {
     for (let i = 0; i < n; i++) {
-      const L = Lf();
-      // 피치각: 팬케이크 분포 (90° 근처가 많다) · 손실 원뿔 (거울점이 대기 100 km 아래면 사라진다)
-      const al = Math.PI / 2 - Math.abs(gauss()) * pancake;
-      let lm = mirrorLat(Math.max(0.05, al));
-      const lmax = Math.acos(Math.sqrt(Math.min(1, 1.016 / L)));
-      if (lm > lmax) lm = lmax * (0.6 + 0.4 * rnd());
-      pos.push(L, lm, rnd() * Math.PI * 2);
-      col.push(rnd() * Math.PI * 2, sp, rnd(), 0.6 + rnd() * 0.9);
+      // 적도 피치각: 팬케이크 분포 (90° 근처가 많다)
+      alphas.push(Math.max(0.06, Math.PI / 2 - Math.abs(gauss()) * pancake));
+      pos.push(Lf(), 0, rnd() * Math.PI * 2);
+      col.push(rnd(), sp, rnd(), 0.6 + rnd() * 0.9);
     }
   };
-  add(20000, 0, () => Math.min(2.6, Math.max(1.12, 1.55 + gauss() * 0.32)), 0.55);
-  add(46000, 1, () => Math.min(7.8, Math.max(3.0, 4.6 + gauss() * 0.95)), 0.7);
-  add(9000, 2, () => 2.3 + rnd() * 1.1, 0.7);
-  const mesh = new Mesh("belts", scene), vd = new VertexData(); vd.positions = pos; vd.colors = col; vd.applyToMesh(mesh);
-  const mat = new ShaderMaterial("beltM", scene, { vertex: "belt", fragment: "belt" }, { attributes: ["position", "color"], uniforms: ["viewProjection", "time", "P", "E1", "E2", "C", "px", "amp", "lshift", "speed", "amt"], needAlphaBlending: true });
-  mat.pointsCloud = true; mat.alphaMode = Constants.ALPHA_ADD; mat.disableDepthWrite = true; mat.setFloat("px", 3.0); mat.setFloat("amt", 0.22);
+  add(30000, 0, () => Math.min(2.7, Math.max(1.12, 1.6 + gauss() * 0.32)), 0.75);
+  add(56000, 1, () => Math.min(7.5, Math.max(3.0, 4.6 + gauss() * 0.95)), 0.8);
+  add(9000, 2, () => 2.3 + rnd() * 1.1, 0.8);
+  const mesh = new Mesh("belts", scene), vd = new VertexData(); vd.positions = pos; vd.colors = col; vd.applyToMesh(mesh, true);
+  const mat = new ShaderMaterial("beltM", scene, { vertex: "belt", fragment: "belt" }, { attributes: ["position", "color"], uniforms: ["viewProjection", "time", "R0", "R1", "R2", "NS", "NM", "NL", "NLON", "NROW", "lnLmin", "lnLr", "px", "amp", "lshift", "speed", "amt"], samplers: ["posTex", "mirTex"], needAlphaBlending: true });
+  mat.pointsCloud = true; mat.alphaMode = Constants.ALPHA_ADD; mat.disableDepthWrite = true; mat.setFloat("px", 3.0); mat.setFloat("amt", 0.2);
+  mat.setFloat("NS", SH.NS); mat.setFloat("NM", SH.NM); mat.setFloat("NL", SH.NL); mat.setFloat("NLON", SH.NLON); mat.setFloat("NROW", SH.NL * SH.NLON);
+  mat.setFloat("lnLmin", Math.log(SH.Lmin)); mat.setFloat("lnLr", Math.log(SH.Lmax / SH.Lmin));
   mesh.material = mat; mesh.isUnIndexed = true; mesh.alwaysSelectAsActiveMesh = true; mesh.isPickable = false;
+  let posTex: RawTexture | null = null, mirTex: RawTexture | null = null;
 
   let basis = { p: [0, 0, 1] as V3, e1: [1, 0, 0] as V3, e2: [0, 1, 0] as V3 };
   const toW = (l: V3) => W([l[0] * basis.e1[0] + l[1] * basis.e2[0] + l[2] * basis.p[0], l[0] * basis.e1[1] + l[1] * basis.e2[1] + l[2] * basis.p[1], l[0] * basis.e1[2] + l[1] * basis.e2[2] + l[2] * basis.p[2]]);
@@ -97,10 +122,31 @@ export function makeBelts(scene: Scene): Belts {
   ];
 
   const B: Belts = {
-    mesh, mat, amp: { inner: 1, outer: 1, slot: 0 }, lshift: 0, speed: 1, particles,
+    mesh, mat, amp: { inner: 1, outer: 1, slot: 0 }, lshift: 0, speed: 1, particles, ready: false,
+    setShells(r) {
+      const rows = SH.NL * SH.NLON, mk = (d: Float32Array, w: number) => RawTexture.CreateRGBATexture(d, w, rows, scene, false, false, Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+      posTex?.dispose(); mirTex?.dispose();
+      posTex = mk(r.pos, SH.NS); mirTex = mk(r.mir, SH.NM);
+      mat.setTexture("posTex", posTex); mat.setTexture("mirTex", mirTex);
+      // 거울점 단계 j = ln(Bm / Blo) / ln(Bhi / Blo),  Bm = B적도 / sin²α  (B적도 ≈ Blo). 1 을 넘으면 어디서나 손실 원뿔 → 다시 뽑는다
+      const lnr = Math.log(SH.Lmax / SH.Lmin);
+      for (let i = 0; i < alphas.length; i++) {
+        const L = pos[3 * i], li = Math.max(0, Math.min(SH.NL - 1, Math.round((Math.log(L / SH.Lmin) / lnr) * (SH.NL - 1))));
+        const span = Math.log(r.Bhi[li] / r.Blo[li]);
+        let j = Math.log(1 / Math.sin(alphas[i]) ** 2) / span;
+        if (j > 0.985) j = 0.9 * rnd();
+        pos[3 * i + 1] = Math.max(0, Math.min(1, j));
+      }
+      mesh.updateVerticesData("position", pos);
+      B.ready = true;
+    },
+    setEcef(M) {
+      // ECEF 기저 k 의 GSM 상 = M 의 k 열 → 장면 좌표
+      for (let k = 0; k < 3; k++) mat.setVector3("R" + k, W([M[0][k], M[1][k], M[2][k]]));
+    },
     setBasis(psi, ecc) {
       basis = { p: [Math.sin(psi), 0, Math.cos(psi)], e1: [Math.cos(psi), 0, -Math.sin(psi)], e2: [0, 1, 0] };
-      mat.setVector3("P", W(basis.p)); mat.setVector3("E1", W(basis.e1)); mat.setVector3("E2", W(basis.e2)); mat.setVector3("C", W(ecc));
+      void ecc;
     },
     tick(t) {
       mat.setFloat("time", t); mat.setFloat("speed", B.speed); mat.setFloat("lshift", B.lshift);

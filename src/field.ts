@@ -1,13 +1,14 @@
 /* 지구 자기권의 자기장 모형과 자기력선 추적 (GSM 좌표, 단위: 지구 반지름 Re, nT)
  *
- *  B = 쌍극자 + 영상 쌍극자 + 꼬리 전류판 (+ 스며든 행성간 자기장 일부)
- *   · 쌍극자: 지구 내부 (B₀ ≈ 30 000 nT, 적도 지표)
+ *  B = 지구 내부 자기장 + 영상 쌍극자 + 꼬리 전류판 (+ 스며든 행성간 자기장 일부)
+ *   · 지구 내부: IGRF-14 구면조화 13차 (실제 측정 모형 — 남대서양 이상대 · 자북극 위치까지) 또는 단순 쌍극자
  *   · 영상 쌍극자 (채프먼–페라로): 태양풍이 낮 쪽 자기장을 눌러 생기는 자기권계면 전류의 효과를
  *     표준 거리 R₀ 의 두 배 거리에 놓은 같은 크기의 쌍극자로 나타낸다 → 낮 쪽이 눌리고 커스프가 생긴다
  *   · 꼬리 전류판: 밤 쪽에서 위(북쪽 엽)는 지구 쪽, 아래(남쪽 엽)는 반대쪽으로 늘어나는 장
  *  자기권계면 모양: r = R₀ √(2 / (1 + cos θ))  (Shue 모형에서 α = 0.5 — 아래 태양풍 흐름과 같은 모양)
  *  태양풍 흐름: 균일한 흐름 + 원점의 샘 (랭킨 반물체의 퍼텐셜 흐름) — 경계면이 바로 위 자기권계면이다. */
 import type { V3 } from "./geo";
+import { igrfEcef, type GH } from "./igrf";
 
 export const B0 = 30000;
 
@@ -19,6 +20,19 @@ export interface FieldCfg {
   imfBy: number; imfBz: number;   // 행성간 자기장 (nT)
   pen: number;          // 자기권 안으로 스며드는 IMF 비율 (0 ~ 0.3)
   tailLen: number;      // 그릴 꼬리 길이 (Re)
+  /** 있으면 지구 내부 장을 IGRF 로 (M: ECEF → GSM 회전) */
+  gh?: GH; M?: V3[];
+  /** IGRF 최고 차수 (자기권 전체 장면은 4 면 충분 — 높은 차수는 지표 가까이에서만 보인다) */
+  nmax?: number;
+}
+const be: V3 = [0, 0, 0];
+/** GSM 위치에서 IGRF 장을 GSM 성분으로 더한다 */
+function addIgrf(out: V3, gh: GH, M: V3[], x: number, y: number, z: number, cap = 13) {
+  const ex = M[0][0] * x + M[1][0] * y + M[2][0] * z, ey = M[0][1] * x + M[1][1] * y + M[2][1] * z, ez = M[0][2] * x + M[1][2] * y + M[2][2] * z;
+  igrfEcef(gh, ex, ey, ez, be, undefined, cap);
+  out[0] += M[0][0] * be[0] + M[0][1] * be[1] + M[0][2] * be[2];
+  out[1] += M[1][0] * be[0] + M[1][1] * be[1] + M[1][2] * be[2];
+  out[2] += M[2][0] * be[0] + M[2][1] * be[1] + M[2][2] * be[2];
 }
 
 /** 쌍극자 하나의 장 (모멘트 단위 벡터 m, 세기 B0, 중심 c) */
@@ -35,7 +49,7 @@ export const sheetZ = (c: FieldCfg, x: number) => (x < 0 ? Math.sin(c.psi) * 8 *
 export function field(c: FieldCfg, x: number, y: number, z: number, out: V3): V3 {
   out[0] = out[1] = out[2] = 0;
   const mx = -Math.sin(c.psi), mz = -Math.cos(c.psi);           // 지구 쌍극자는 남쪽을 향한다
-  addDipole(out, x, y, z, mx, 0, mz, B0);
+  if (c.gh && c.M) addIgrf(out, c.gh, c.M, x, y, z, c.nmax); else addDipole(out, x, y, z, mx, 0, mz, B0);
   if (c.vacuum) return out;
   addDipole(out, x - 2 * c.R0, y, z, -mx, 0, mz, B0);             // 영상 쌍극자 (법선 성분 반전)
   if (x < -2) {
