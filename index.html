@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#030b1a">
+  <title>지구 자기권 실험실 · 자기장 · 태양풍 · 오로라 · 밴 앨런대</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌏</text></svg>">
+</head>
+<body>
+  <header class="top">
+    <h1><span class="logo" aria-hidden="true">🧲</span>지구 자기권 실험실</h1>
+    <nav id="tabs" class="tabs" role="tablist" aria-label="장면 고르기"></nav>
+  </header>
+
+  <main class="layout">
+    <section class="stage" id="stage" aria-label="3차원 장면">
+      <canvas id="canvas" tabindex="0" aria-label="지구 자기권 3차원 장면. 드래그하여 돌리고 휠로 확대합니다."></canvas>
+      <div id="tags" class="tags" aria-hidden="true"></div>
+      <div class="cam-bar"><span class="bar-title">시점</span><div id="cams" class="cams"></div></div>
+      <div class="tool-bar">
+        <button type="button" id="pause" class="tb" aria-pressed="false">❚❚ 멈춤</button>
+        <span class="speed" id="rate-box"><label for="rate">시간 흐름</label>
+          <select id="rate">
+            <option value="1">실제 속도</option>
+            <option value="60">1 초 = 1 분</option>
+            <option value="600" selected>1 초 = 10 분</option>
+            <option value="3600">1 초 = 1 시간</option>
+            <option value="21600">1 초 = 6 시간</option>
+          </select></span>
+        <span class="speed" id="date-box"><label for="date">UTC</label><input id="date" type="datetime-local" step="60"><button type="button" id="now" class="tb">지금</button></span>
+        <span class="speed" id="storm-box" hidden><label for="storm-h">폭풍 시각</label><input id="storm-h" type="range" min="0" max="72" step="0.05" value="0"><output id="storm-out">0.0 h</output></span>
+        <button type="button" id="fullscreen" class="tb" title="전체 화면">⛶</button>
+      </div>
+      <div class="clock" id="clock"></div>
+      <div class="loading" id="loading">지구 영상을 불러오는 중…</div>
+      <p class="hint" id="hint">왼쪽 드래그: 회전 · 휠: 확대 · 오른쪽 드래그: 이동 · 스페이스: 멈춤</p>
+    </section>
+
+    <aside class="panel" aria-label="설명과 조작">
+      <section class="card head">
+        <h2 id="p-title"></h2>
+        <p id="p-sub" class="sub"></p>
+        <div id="chain" class="chain"></div>
+      </section>
+      <section class="card">
+        <h3>조작</h3>
+        <div id="controls" class="controls"></div>
+      </section>
+      <section class="card">
+        <h3>지금 값</h3>
+        <dl id="readouts" class="readouts"></dl>
+        <canvas id="graph" class="graph" aria-label="그래프"></canvas>
+        <p id="graph-note" class="graph-note"></p>
+      </section>
+      <section class="card explain" id="explain"></section>
+      <section class="card credits">
+        <h3>자료 · 영상 출처</h3>
+        <p>지구: NASA Visible Earth — Blue Marble(낮), Black Marble(밤 불빛), 구름 (three.js 예제 텍스처 판). 태양: NASA SDO/AIA 171 Å 사진(2026-12-03). 실시간 태양풍 · Kp · Dst: NOAA SWPC (DSCOVR/ACE), 교토대 WDC. 천체 위치: astronomy-engine. 3D: Babylon.js.</p>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
