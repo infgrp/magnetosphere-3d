@@ -16,7 +16,9 @@
   <main class="layout">
     <section class="stage" id="stage" aria-label="3차원 장면">
       <canvas id="canvas" tabindex="0" aria-label="지구 자기권 3차원 장면. 드래그하여 돌리고 휠로 확대합니다."></canvas>
+      <canvas id="fx" class="fx" aria-hidden="true"></canvas>
       <div id="tags" class="tags" aria-hidden="true"></div>
+      <div id="banner" class="banner" role="status" aria-live="polite"></div>
       <div class="cam-bar"><span class="bar-title">시점</span><div id="cams" class="cams"></div></div>
       <div class="tool-bar">
         <button type="button" id="pause" class="tb" aria-pressed="false">❚❚ 멈춤</button>

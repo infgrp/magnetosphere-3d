@@ -84,9 +84,48 @@ void main() {
 Effect.ShadersStore.capFragmentShader = `precision highp float; varying float vA; uniform float amt;
 void main() { vec2 q = gl_PointCoord - 0.5; float a = smoothstep(0.5, 0.0, length(q)); gl_FragColor = vec4(vec3(1.0, 0.55, 0.95) * a * vA * amt, 1.0); }`;
 
+/* ── CME 구름: ‘아이스크림 콘’ 모형 (WSA-ENLIL 예보 모형이 쓰는 모양) ──
+ *  반각 w 의 원뿔 끝에 구가 얹힌 모양. 앞면 거리 lead 일 때 구 반지름 Rc = lead·sin w / (1 + sin w).
+ *  0: 충격파 (앞의 얇은 푸른 막) · 1: 쌓인 플라스마 덮개 · 2: 꼬인 자기 밧줄 (자기 구름) · 3: 뒤따르는 분출물 */
+Effect.ShadersStore.cmeVertexShader = `precision highp float; attribute vec3 position; attribute vec4 color;
+uniform mat4 viewProjection; uniform vec3 S; uniform vec3 D; uniform vec3 U; uniform vec3 V; uniform float lead; uniform float sw; uniform float time; uniform float px;
+varying vec3 vC; varying float vA;
+void main() {
+  float typ = color.w, Rc = lead * sw / (1.0 + sw);
+  vec3 C = S + D * (lead - Rc), p; vec3 col; float a, sz;
+  if (typ < 1.5) {
+    float ct = position.x, s2 = sqrt(max(0.0, 1.0 - ct * ct)), az = position.y * 6.2831853;
+    vec3 n = D * ct + (U * cos(az) + V * sin(az)) * s2;
+    float turb = 0.05 * sin(az * 7.0 + ct * 9.0 + time * 0.7 + color.x * 6.0) + 0.035 * sin(az * 13.0 - ct * 6.0 - time * 0.45) + 0.03 * sin(az * 3.0 + time * 0.2);
+    float fr = smoothstep(-0.4, 0.75, ct);
+    if (typ < 0.5) { p = C + n * Rc * (1.07 + 0.012 * color.y + turb); col = vec3(0.55, 0.8, 1.0); a = 0.6 * fr * fr * fr; sz = 1.3; }
+    else { p = C + n * Rc * (0.84 + 0.18 * position.z + turb); col = mix(vec3(1.0, 0.32, 0.1), vec3(1.0, 0.8, 0.5), color.y * position.z); a = 0.08 * (0.12 + 0.88 * fr * fr); sz = 3.5 + 4.0 * color.z; }
+  } else if (typ < 2.5) {
+    float s = fract(position.x + time * 0.015 * (0.6 + color.y)), th = (s - 0.5) * 5.0;
+    vec3 nn = D * cos(th) + U * sin(th), t = -D * sin(th) + U * cos(th), bb = cross(t, nn);
+    vec3 ax = C - D * Rc * 0.12 + nn * Rc * 0.55;
+    float ph = position.y * 6.2831853 + s * 30.0, rr = Rc * 0.2 * (0.75 + 0.25 * position.z);
+    p = ax + (nn * cos(ph) + bb * sin(ph)) * rr;
+    col = mix(vec3(1.0, 0.45, 0.85), vec3(1.0, 0.85, 0.55), color.x); a = 0.16 * smoothstep(0.0, 0.08, s) * smoothstep(1.0, 0.92, s); sz = 1.8;
+  } else {
+    float s = fract(position.x + time * 0.05 * (0.5 + color.y)), ct = mix(0.7, 1.0, position.z), s2 = sqrt(1.0 - ct * ct), az = position.y * 6.2831853;
+    p = S + (D * ct + (U * cos(az) + V * sin(az)) * s2) * (lead - Rc * 0.4) * s;
+    col = vec3(1.0, 0.6, 0.3); a = 0.3 * s * (1.0 - s); sz = 3.0;
+  }
+  vec4 q = viewProjection * vec4(p, 1.0); gl_Position = q;
+  vC = col; vA = a;
+  gl_PointSize = px * sz * (0.6 + 0.8 * color.z) * clamp(260.0 / q.w, 0.6, 3.0);
+}`;
+Effect.ShadersStore.cmeFragmentShader = `precision highp float; varying vec3 vC; varying float vA; uniform float amt;
+void main() { vec2 q = gl_PointCoord - 0.5; float a = exp(-dot(q, q) * 14.0) * smoothstep(0.5, 0.35, length(q)); gl_FragColor = vec4(vC * a * vA * amt, 1.0); }`;
+
 export interface Flare {
-  front: Mesh; sep: Mesh; cap: Mesh; spiral: LinesMesh[];
-  set(o: { h: number; t: number; camPos: Vector3; P: Vector3; E1: Vector3; E2: Vector3; cut: number; show: boolean; showSep: boolean; spiral: boolean }): void;
+  front: Mesh; sep: Mesh; cap: Mesh; cloud: Mesh; spiral: LinesMesh[];
+  /** CME 구름 이름표 자리 (없으면 null) */
+  cmeTag: Vector3 | null;
+  /** CME 앞면이 태양에서 간 비율 (0 → 1: 지구 도착) */
+  cmeU: number;
+  set(o: { h: number; t: number; camPos: Vector3; P: Vector3; E1: Vector3; E2: Vector3; cut: number; show: boolean; showSep: boolean; spiral: boolean; near: number }): void;
   /** 파커 나선의 조절점 (장면 좌표) */
   ctrl: Vector3;
 }
@@ -122,9 +161,31 @@ export function makeFlare(scene: Scene): Flare {
   cm.pointsCloud = true; cm.alphaMode = Constants.ALPHA_ADD; cm.disableDepthWrite = true; cm.setFloat("px", 2.2); cm.setFloat("amt", 0.85);
   cap.material = cm; cap.isUnIndexed = true; cap.alwaysSelectAsActiveMesh = true; cap.isPickable = false;
 
-  return {
-    front, sep, cap, spiral, ctrl,
+  // CME 구름 입자: 충격파 18k · 덮개 34k · 자기 밧줄 18k · 분출물 8k
+  const cpos: number[] = [], ccol: number[] = [];
+  const addP = (n: number, typ: number) => { for (let i = 0; i < n; i++) { cpos.push(typ < 1.5 ? -0.4 + 1.4 * rnd() : rnd(), rnd(), rnd()); ccol.push(rnd(), rnd(), rnd(), typ); } };
+  addP(26000, 0); addP(26000, 1); addP(16000, 2); addP(6000, 3);
+  const cloud = new Mesh("cmeCloud", scene), clv = new VertexData(); clv.positions = cpos; clv.colors = ccol; clv.applyToMesh(cloud);
+  const clm = new ShaderMaterial("cmeCloudM", scene, { vertex: "cme", fragment: "cme" }, { attributes: ["position", "color"], uniforms: ["viewProjection", "S", "D", "U", "V", "lead", "sw", "time", "px", "amt"], needAlphaBlending: true });
+  clm.pointsCloud = true; clm.alphaMode = Constants.ALPHA_ADD; clm.disableDepthWrite = true; clm.setFloat("px", 2.0);
+  clm.setVector3("S", sunPos); clm.setVector3("D", new Vector3(-1, 0, 0)); clm.setVector3("U", new Vector3(0, 1, 0)); clm.setVector3("V", new Vector3(0, 0, 1)); clm.setFloat("sw", Math.sin((48 * Math.PI) / 180));
+  cloud.material = clm; cloud.isUnIndexed = true; cloud.alwaysSelectAsActiveMesh = true; cloud.isPickable = false; cloud.setEnabled(false);
+
+  const F: Flare = {
+    front, sep, cap, cloud, spiral, ctrl, cmeTag: null, cmeU: 0,
     set(o) {
+      // CME: 태양 반지름(장면 8)에서 출발, 처음에 빠르고 차츰 느려진다 (태양풍에 끌려서)
+      const u = (o.h - FLARE.cmeLaunch) / (FLARE.shock - FLARE.cmeLaunch), sw = Math.sin((48 * Math.PI) / 180);
+      F.cmeU = u;
+      const on = o.show && u > 0 && u < 1.4;
+      cloud.setEnabled(on);
+      if (on) {
+        const lead = 8 + (FLARE.sunX - 8) * (1.3 * u - 0.3 * u * u);
+        const fade = Math.min(1, u / 0.015) * (1 - Math.max(0, Math.min(1, (u - 1.02) / 0.35)));
+        clm.setFloat("lead", lead); clm.setFloat("time", o.t); clm.setFloat("amt", 0.85 * fade * o.near);
+        const Rc = (lead * sw) / (1 + sw);
+        F.cmeTag = fade > 0.3 ? new Vector3(FLARE.sunX - lead + Rc, Rc * 1.15, 0) : null;
+      } else F.cmeTag = null;
       // 빛의 앞면: 충격 단계 최고점의 빛이 태양을 떠나 지구에 닿기까지
       const R = (FLARE.sunX * (o.h - (FLARE.peak - FLARE.light))) / FLARE.light;
       const fOn = o.show && R > 0.5 && R < FLARE.sunX * 1.15;
@@ -140,4 +201,5 @@ export function makeFlare(scene: Scene): Flare {
       cap.setEnabled(o.show && o.showSep && o.h > FLARE.sepOnset);
     },
   };
+  return F;
 }

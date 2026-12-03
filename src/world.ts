@@ -110,7 +110,10 @@ Effect.ShadersStore.sunVertexShader = `
 precision highp float; attribute vec3 position; attribute vec2 uv; uniform mat4 worldViewProjection; varying vec2 vUV;
 void main() { vUV = uv; gl_Position = worldViewProjection * vec4(position, 1.0); }`;
 Effect.ShadersStore.sunFragmentShader = `
-precision highp float; varying vec2 vUV; uniform sampler2D tex; uniform float glow; uniform float dsk; uniform float flare; uniform vec2 fpos; uniform float cme; uniform float time;
+precision highp float; varying vec2 vUV; uniform sampler2D tex; uniform float glow; uniform float dsk; uniform float flare; uniform vec2 fpos; uniform float cme; uniform float time; uniform float wave; uniform float spike;
+float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y); }
+float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vn(p); p *= 2.03; a *= 0.5; } return s; }
 void main() {
   vec2 q = vUV - 0.5; float r = length(q);
   // 사진 영역(가운데 dsk 배)과 그 바깥 후광
@@ -118,17 +121,37 @@ void main() {
   float inDisk = smoothstep(0.5, 0.46, length(st - 0.5));
   vec3 img = texture2D(tex, st).rgb * inDisk;
   float rd = r / (dsk * 0.5);                                         // 원반 반지름 단위
-  vec3 halo = vec3(1.0, 0.72, 0.35) * glow * (0.35 * exp(-rd * 2.8) + 0.12 * exp(-rd * 1.1)) * (1.0 + 2.5 * flare);
+  float edge = smoothstep(0.5, 0.38, r);                              // 판 가장자리에서 사라지게
+  vec3 halo = vec3(1.0, 0.72, 0.35) * glow * (0.35 * exp(-rd * 2.8) + 0.12 * exp(-rd * 1.1)) * (1.0 + 3.5 * flare);
   // 플레어: 활동 영역의 두 줄기 리본 + 원반 전체가 밝아짐 + 번짐
-  vec2 d = (st - 0.5) * 2.0 - fpos;
+  vec2 d = (st - 0.5) * 2.0 - fpos; float dl = length(d);
   vec2 dr = mat2(0.8, -0.6, 0.6, 0.8) * d;
-  float rib = exp(-pow((abs(dr.y) - 0.022 - 0.03 * flare) / 0.008, 2.0)) * exp(-pow(dr.x / 0.06, 2.0));
+  float rib = exp(-pow((abs(dr.y) - 0.022 - 0.03 * flare) / 0.008, 2.0)) * exp(-pow(dr.x / (0.06 + 0.03 * flare), 2.0)) * (0.7 + 0.6 * vn(dr * 40.0 + time * 2.0));
   float core = exp(-dot(d, d) / 0.0012) + 0.35 * exp(-dot(d, d) / 0.012);
-  vec3 fl = vec3(1.0, 0.95, 0.85) * (rib * 3.0 + core * 2.2) * flare * inDisk + vec3(1.0, 0.85, 0.6) * flare * 0.25 * exp(-dot(d, d) / 0.08);
-  // 할로 CME: 태양을 둘러싸며 퍼지는 고리 (코로나그래프에서 보이는 모습)
-  float ring = cme > 0.0 ? exp(-pow((rd - cme) / (0.12 + 0.18 * cme), 2.0)) * smoothstep(1.0, 1.25, rd) * (0.6 + 0.4 * sin(atan(q.y, q.x) * 7.0 + time * 0.3)) : 0.0;
-  vec3 cm = vec3(1.0, 0.8, 0.55) * ring * 0.9 / (0.6 + cme * 0.35);
-  gl_FragColor = vec4(img * (1.25 + 0.5 * flare) + halo + fl + cm, 1.0);
+  vec3 fl = vec3(1.0, 0.95, 0.85) * (rib * 3.5 + core * 2.6) * flare * inDisk + vec3(1.0, 0.85, 0.6) * flare * 0.35 * exp(-dot(d, d) / 0.08);
+  // 극자외선 파동 (EIT 파): 플레어 자리에서 원반 위로 번지는 밝은 고리, 그 안쪽은 코로나가 빠져나가 어두워진다
+  vec3 wv = vec3(0.0);
+  if (wave > 0.0) {
+    float n = 0.6 + 0.8 * fbm(d * 4.0 + time * 0.05), life = smoothstep(1.9, 0.4, wave);
+    wv = vec3(1.0, 0.88, 0.55) * exp(-pow((dl - wave) / (0.05 + 0.04 * wave), 2.0)) * n * life * inDisk * 1.2;
+    img *= 1.0 - 0.5 * smoothstep(wave, wave * 0.3, dl) * life * inDisk;
+  }
+  // 섬광의 빛살 · 가로 줄무늬 (사진기 렌즈에 비친 모습)
+  vec2 pq = q - fpos * dsk * 0.5; float pr = length(pq), pa = atan(pq.y, pq.x);
+  float rays = pow(abs(cos(pa * 3.0 + 0.4)), 90.0) + 0.6 * pow(abs(cos(pa * 4.0 + 1.3)), 160.0);
+  float sp = spike * (rays * exp(-pr / (0.04 + 0.12 * spike)) * 1.4 + exp(-abs(pq.y) / 0.0035) * exp(-abs(pq.x) / (0.08 + 0.3 * spike)) * 0.9 + exp(-pr * pr / 0.0015) * 1.6);
+  // 할로 CME: 태양을 둘러싸며 퍼지는 고리 (코로나그래프에서 보이는 모습) — 울퉁불퉁한 앞면, 안쪽의 구름, 바깥으로 뻗는 줄기
+  float cmv = 0.0;
+  if (cme > 0.0) {
+    float ang = atan(q.y, q.x), n = fbm(vec2(ang * 2.5, rd * 1.4 - cme * 0.9));
+    float asym = 1.0 + 0.75 * dot(normalize(q + 1e-5), normalize(fpos));      // 플레어가 있는 남동쪽이 더 밝다
+    float front = exp(-pow((rd - cme) / (0.1 + 0.12 * cme), 2.0)) * (0.3 + 1.3 * n);
+    float fill = 0.4 * smoothstep(cme + 0.1, cme * 0.35, rd) * (0.3 + 0.9 * fbm(q * 7.0 / dsk + cme));
+    float strk = 0.5 * pow(vn(vec2(ang * 22.0, cme * 0.3)), 4.0) * smoothstep(cme + 0.3, cme * 0.6, rd);
+    cmv = (front + fill + strk) * asym * smoothstep(1.0, 1.35, rd) / (0.5 + cme * 0.28);
+  }
+  vec3 cm = vec3(1.0, 0.82, 0.62) * cmv;
+  gl_FragColor = vec4((img * (1.25 + 0.6 * flare) + halo + fl + wv + vec3(0.85, 0.93, 1.0) * sp + cm) * mix(1.0, edge, 1.0 - inDisk), 1.0);
 }`;
 
 Effect.ShadersStore.starsVertexShader = `
@@ -162,7 +185,7 @@ export interface World {
   earth: TransformNode; earthMesh: Mesh; earthMat: ShaderMaterial; atmo: Mesh; sun: Mesh; stars: Mesh;
   setFrame(f: Frame): void;
   /** 태양: 플레어 세기 · 원반 위 자리(원반 반지름 단위, 동쪽 −x) · 할로 CME 고리 반지름 · 사진 (171 / 304 Å) · 판 크기 배율 */
-  setSun(o: { flare: number; fpos: [number, number]; cme: number; band: 171 | 304; scale: number; t: number }): void;
+  setSun(o: { flare: number; fpos: [number, number]; cme: number; band: 171 | 304; scale: number; t: number; wave?: number; spike?: number }): void;
   /** IGRF 지표 지도 (360×180, F · I · D · H) */
   setMagMap(m: Float32Array): void;
   /** 지구 고정 좌표(위도·경도·높이 Re) → 장면 좌표 */
@@ -191,7 +214,7 @@ export function makeWorld(scene: Scene): World {
 
   // 태양 (축척 아님: 실제로는 23 500 Re 떨어져 있고 지름 218 Re)
   const sun = Mesh.CreatePlane("sun", 26, scene); sun.position.set(170, 0, 0); sun.billboardMode = Mesh.BILLBOARDMODE_ALL; sun.isPickable = false;
-  const sm = new ShaderMaterial("sunM", scene, { vertex: "sun", fragment: "sun" }, { attributes: ["position", "uv"], uniforms: ["worldViewProjection", "glow", "dsk", "flare", "fpos", "cme", "time"], samplers: ["tex"], needAlphaBlending: true });
+  const sm = new ShaderMaterial("sunM", scene, { vertex: "sun", fragment: "sun" }, { attributes: ["position", "uv"], uniforms: ["worldViewProjection", "glow", "dsk", "flare", "fpos", "cme", "time", "wave", "spike"], samplers: ["tex"], needAlphaBlending: true });
   sm.alphaMode = Constants.ALPHA_ADD; sm.disableDepthWrite = true; sm.backFaceCulling = false; const t171 = tex("sun_aia171.jpg"); sm.setTexture("tex", t171); sm.setFloat("glow", 1); sm.setFloat("dsk", 0.62); sm.setFloat("flare", 0); sm.setFloat("cme", 0);
   const sunTex = { a171: t171, a304: tex("sun_aia304.jpg") };
   sun.material = sm;
@@ -223,7 +246,7 @@ export function makeWorld(scene: Scene): World {
       earth.computeWorldMatrix(true);
     },
     setSun(o) {
-      sun.scaling.setAll(o.scale); sm.setFloat("dsk", 0.62 / o.scale); sm.setFloat("flare", o.flare); sm.setFloat("cme", o.cme); sm.setFloat("time", o.t);
+      sun.scaling.setAll(o.scale); sm.setFloat("dsk", 0.62 / o.scale); sm.setFloat("flare", o.flare); sm.setFloat("cme", o.cme); sm.setFloat("time", o.t); sm.setFloat("wave", o.wave ?? 0); sm.setFloat("spike", o.spike ?? 0);
       sm.setVector2("fpos", new Vector2(o.fpos[0], o.fpos[1])); sm.setTexture("tex", o.band === 304 ? sunTex.a304 : sunTex.a171);
     },
     setMagMap(m) {

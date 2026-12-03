@@ -123,7 +123,7 @@ export const SCENES: SceneDef[] = [
     title: "태양 플레어 — 빛 · 양성자 · CME 가 차례로 지구에 닿는다",
     sub: "2003년 10월 28일 11:10 UT, 태양 한가운데의 활동 영역 10486 에서 X17.2 플레어가 터졌다. 8 분 19 초 뒤 X선이 낮 쪽 전리층을 때려 단파 통신이 끊기고, 수십 분 뒤 고에너지 양성자가 극관으로 쏟아지고, 19 시간 뒤 CME 가 부딪쳐 대폭풍(Dst −353 nT)이 일어났다.",
     chain: ["X17.2 플레어", "8 분: X선 → 전파 두절 (R4)", "30 분: 양성자 비 → 극관 흡수 (S4)", "19 시간: CME 도착", "대폭풍 · 오로라 · 밴 앨런대 교란"],
-    cams: [{ k: "chain", label: "태양 → 지구" }, { k: "sun", label: "태양 (플레어 · CME)" }, { k: "day", label: "지구 낮 쪽 (전파 두절)" }, { k: "pole", label: "극관 (양성자 비)" }, { k: "magneto", label: "자기권 (CME 충돌)" }],
+    cams: [{ k: "auto", label: "🎬 자동 연출" }, { k: "chain", label: "태양 → 지구" }, { k: "sun", label: "태양 (플레어 · CME)" }, { k: "day", label: "지구 낮 쪽 (전파 두절)" }, { k: "pole", label: "극관 (양성자 비)" }, { k: "magneto", label: "자기권 (CME 충돌)" }],
     explain: `
 <h3>세 가지 도착 시간</h3>
 <table class="mini"><tr><th>무엇이</th><th>걸린 시간</th><th>지구에서 일어난 일</th></tr>

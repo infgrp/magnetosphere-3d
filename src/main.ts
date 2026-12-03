@@ -28,6 +28,15 @@ gcam.inputs.clear(); gcam.minZ = 0.00008; gcam.maxZ = 4000; gcam.fov = 1.25;
 const glowPipe = new DefaultRenderingPipeline("gnd", true, scene, [gcam]);
 glowPipe.samples = 4; glowPipe.bloomEnabled = true; glowPipe.bloomThreshold = 0.22; glowPipe.bloomWeight = 0.85; glowPipe.bloomKernel = 96; glowPipe.bloomScale = 0.5; glowPipe.imageProcessingEnabled = false;
 scene.activeCamera = cam;
+// 플레어 장면: 섬광 · CME 가 번져 빛나도록 (그 장면에서만 붙인다)
+let flarePipe: DefaultRenderingPipeline | null = null;
+function setFlarePipe(on: boolean) {
+  if (on === !!flarePipe) return;
+  if (!on) { flarePipe!.dispose(); flarePipe = null; return; }
+  const p = new DefaultRenderingPipeline("flb", true, scene, [cam]);
+  p.samples = 4; p.bloomEnabled = true; p.bloomThreshold = 0.45; p.bloomWeight = 0.6; p.bloomKernel = 80; p.bloomScale = 0.5; p.imageProcessingEnabled = false;
+  flarePipe = p;
+}
 
 const world = makeWorld(scene);
 const mag = makeMagneto(scene);
@@ -157,7 +166,7 @@ function applyVis() {
   const lines = m === "aurora" ? s.linesAur : pole ? false : s.lines;
   mag.cut = s.cut && mag3;
   mag.setLineAlpha(m === "aurora" ? 0.45 : m === "belts" || near ? 0.35 : 1);
-  mag.show({ mp: mag3 && s.mp, bs: mag3 && s.bs, lines, wind: mag3 && s.wind, imf: mag3 && s.imf, ps: mag3 && s.ps, rc: stormy(m) && !pole && !(fl && st.curCam === "day") ? s.rc : false, cme: stormy(m) && (!near || (fl && st.curCam === "sun")), xline: mag3 && e.bz < -1 && s.lines });
+  mag.show({ mp: mag3 && s.mp, bs: mag3 && s.bs, lines, wind: mag3 && s.wind, imf: mag3 && s.imf, ps: mag3 && s.ps, rc: stormy(m) && !pole && !(fl && st.curCam === "day") ? s.rc : false, cme: m === "storm" && !near, xline: mag3 && e.bz < -1 && s.lines });
   belts.mesh.setEnabled((m === "belts" || (m === "storm" && !pole) || (fl && st.curCam === "magneto")) && s.belts && belts.ready);
   belts.showParticles(m === "belts" && s.parts);
   const showAur = m === "aurora" || stormy(m) || (m === "magneto" && e.kp > 3);
@@ -213,7 +222,7 @@ function buildTags() {
     tag("IMF (행성간 자기장)", "dim", () => (far() ? (st.show.imf ? G(36, 0, 14) : null) : null));
   }
   if (stormy(m)) {
-    tag("CME", "orange", () => { const x = cmeX(); return x === null || !far() ? null : G(x + 2, 0, 16); });
+    tag(m === "flare" ? "CME (자기 구름 · 앞에 충격파)" : "CME", "orange", () => { if (mode() === "flare") return st.curCam === "chain" || st.curCam === "sun" ? flare.cmeTag : null; const x = cmeX(); return x === null || !far() ? null : G(x + 2, 0, 16); });
     tag("고리 전류", "orange", () => (st.show.rc ? G(0, -4.5, 0.3) : null));
     tag("정지 궤도", "dim", () => (st.show.orbits ? belts.orbits.sats[2]?.mesh.position ?? null : null));
   }
@@ -259,8 +268,36 @@ function placeTags() {
 
 /* ── 사진기 ── */
 const fromDir = (d: Vector3, r: number, target = Vector3.Zero()) => { const n = d.normalizeToNew(); cam.target = target; cam.alpha = Math.atan2(n.z, n.x); cam.beta = Math.acos(Math.max(-1, Math.min(1, n.y))); cam.radius = r; };
-function setCam(k: string) {
+/* 플레어 장면의 자동 연출: 그 순간의 주인공을 따라 사진기가 부드럽게 옮겨 간다 */
+let director = false;
+let camGoal: { a: number; b: number; r: number; t: Vector3 } | null = null;
+function autoShot(h: number) {
+  return h < 1.19 ? "sun" : h < 1.3 ? "chain" : h < 1.75 ? "day" : h < 3 ? "pole" : h < 19.6 ? "chain" : h < 26 ? "magneto" : h < 34.4 ? "pole" : h < 36 ? "sun" : "magneto";
+}
+/** 시점 단추: "auto" 는 자동 연출 */
+function pickCam(k: string) {
+  director = k === "auto";
+  if (director) setCam(autoShot(st.flare.h), true); else { camGoal = null; setCam(k); }
+}
+function stopDirector() {
+  if (!director && !camGoal) return;
+  director = false; camGoal = null;
+  document.querySelectorAll<HTMLButtonElement>("#cams button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === st.curCam)));
+}
+canvas.addEventListener("pointerdown", stopDirector);
+canvas.addEventListener("wheel", stopDirector, { passive: true });
+function followGoal(dt: number) {
+  if (!camGoal) return;
+  const g = camGoal, k = 1 - Math.exp(-dt * 1.5);
+  const da = Math.atan2(Math.sin(g.a - cam.alpha), Math.cos(g.a - cam.alpha));
+  const a = cam.alpha + da * k, b = cam.beta + (g.b - cam.beta) * k, r = Math.exp(Math.log(cam.radius) + (Math.log(g.r) - Math.log(cam.radius)) * k);
+  cam.target = Vector3.Lerp(cam.target, g.t, k);                     // target 을 먼저: 바꾸면 각도가 다시 계산된다
+  cam.alpha = a; cam.beta = b; cam.radius = r;
+  if (Math.abs(da) < 0.002 && Math.abs(g.b - cam.beta) < 0.002 && Math.abs(Math.log(g.r / cam.radius)) < 0.003 && Vector3.Distance(cam.target, g.t) < 0.01 * g.r) camGoal = null;
+}
+function setCam(k: string, smooth = false) {
   st.curCam = k;
+  const was = smooth ? { a: cam.alpha, b: cam.beta, r: cam.radius, t: cam.target.clone() } : null;
   const m = mode(), b = dipoleBasis(frame.psi), P = W(b.p), E1 = W(b.e1);
   st.ground = (m === "aurora" && k in sites) ? k as SiteKey : null;
   scene.activeCamera = st.ground ? gcam : cam;
@@ -293,7 +330,11 @@ function setCam(k: string) {
     case "belts:follow": cam.target = belts.particles[0].ball.position.clone(); cam.radius = 4; break;
     case "belts:saa": fromDir(world.site(SAA.lat, SAA.lon), 4.2); break;
   }
-  document.querySelectorAll<HTMLButtonElement>("#cams button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === k)));
+  if (was) {
+    camGoal = { a: cam.alpha, b: cam.beta, r: cam.radius, t: cam.target.clone() };
+    cam.target = was.t; cam.alpha = was.a; cam.beta = was.b; cam.radius = was.r;
+  }
+  document.querySelectorAll<HTMLButtonElement>("#cams button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === (director ? "auto" : k))));
   $("hint").textContent = st.ground ? "드래그: 하늘 둘러보기 · 휠: 넓게/좁게 · 스페이스: 멈춤" : "왼쪽 드래그: 회전 · 휠: 확대 · 오른쪽 드래그: 이동 · 스페이스: 멈춤";
   applyVis(); buildTags(); drawControls();
 }
@@ -327,6 +368,55 @@ function groundCam() {
 /** 플레어 장면의 재생 빠르기 (시간/초): 빛이 오는 8 분은 천천히, CME 가 오는 19 시간은 빠르게 */
 function flareRate(h: number) {
   return h < FLARE.peak - FLARE.light - 0.1 ? 0.06 : h < FLARE.sepOnset ? 1 / 60 : h < 4 ? 0.12 : h < FLARE.shock - 0.6 ? 0.9 : h < FLARE.shock + 1.5 ? 0.15 : 0.5;
+}
+/* ── 화면 효과: X선 도착 섬광 · 충격파 섬광 · SOHO 사진기의 ‘양성자 눈보라’ · 사건 자막 ── */
+let fxState: { flash: number; shock: number; snow: number } | null = null;
+const fx = $<HTMLCanvasElement>("fx"), fxc = fx.getContext("2d")!;
+const EVENTS: { a: number; b: number; t: string; s: string; cls: string }[] = [
+  { a: FLARE.peak - FLARE.light - 0.03, b: FLARE.peak - 0.01, t: "💥 X17.2 플레어 폭발", s: "활동 영역 10486 — GOES 관측 사상 손꼽히는 대형 플레어. 빛은 8 분 19 초 뒤 지구에", cls: "hot" },
+  { a: FLARE.peak - 0.005, b: FLARE.peak + 0.1, t: "⚡ 8 분 19 초 뒤, X선 도착", s: "낮 쪽 전리층 D 층이 짙어져 단파 통신 두절 (R4)", cls: "cyan" },
+  { a: FLARE.sepOnset + 0.1, b: FLARE.sepOnset + 0.9, t: "☢ 양성자 폭풍 S4", s: "빛에 가까운 속도의 양성자가 자기력선을 따라 극관으로 쏟아진다 (지상 중성자 관측소까지 반응)", cls: "pink" },
+  { a: 4, b: 7.2, t: "☄ CME 출발 — 초속 약 2000 km", s: "수십억 톤의 자기 구름이 1억 5천만 km 를 19 시간에", cls: "hot" },
+  { a: FLARE.shock - 0.04, b: FLARE.shock + 0.9, t: "💢 CME 충돌!", s: "자기권계면이 지구 반지름 10 배 → 4.3 배까지 밀려 들어왔다", cls: "hot" },
+  { a: FLARE.second - 0.15, b: FLARE.second + 0.6, t: "💥 두 번째 플레어 X10", s: "10월 29일 20:49 UT — 같은 활동 영역에서 또", cls: "hot" },
+  { a: 36.3, b: 38.8, t: "🌌 G5 대폭풍 — Dst −353 nT", s: "오로라가 미국 남부 · 지중해까지 내려왔다. 이튿날 스웨덴 말뫼 정전", cls: "green" },
+];
+let bannerKey = -1;
+function drawFx() {
+  const w = fx.clientWidth, h = fx.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  if (fx.width !== Math.round(w * dpr) || fx.height !== Math.round(h * dpr)) { fx.width = Math.round(w * dpr); fx.height = Math.round(h * dpr); }
+  fxc.setTransform(dpr, 0, 0, dpr, 0, 0); fxc.clearRect(0, 0, w, h);
+  const ban = $("banner");
+  if (!fxState) { if (bannerKey !== -1) { ban.classList.remove("on"); bannerKey = -1; } return; }
+  const f = fxState;
+  if (f.flash > 0.01) {
+    const g = fxc.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.7);
+    g.addColorStop(0, `rgba(235,245,255,${f.flash})`); g.addColorStop(1, `rgba(150,190,255,${f.flash * 0.5})`);
+    fxc.fillStyle = g; fxc.fillRect(0, 0, w, h);
+  }
+  if (f.shock > 0.02) {
+    const g = fxc.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.2, w / 2, h / 2, Math.max(w, h) * 0.75);
+    g.addColorStop(0, "rgba(255,140,60,0)"); g.addColorStop(1, `rgba(255,120,40,${f.shock * 0.35})`);
+    fxc.fillStyle = g; fxc.fillRect(0, 0, w, h);
+  }
+  if (f.snow > 0) {
+    // 2003-10-28 SOHO/LASCO 사진: 양성자가 사진기 센서에 부딪쳐 흰 점 · 짧은 줄이 눈보라처럼 찍혔다
+    const n = Math.round(f.snow * 900);
+    fxc.fillStyle = "rgba(255,255,255,0.85)"; fxc.strokeStyle = "rgba(255,255,255,0.7)"; fxc.lineWidth = 1;
+    for (let i = 0; i < n; i++) {
+      const x = Math.random() * w, y = Math.random() * h;
+      if (Math.random() < 0.8) fxc.fillRect(x, y, 1 + Math.random() * 1.5, 1 + Math.random() * 1.5);
+      else { const a = Math.random() * Math.PI, L = 3 + Math.random() * 9; fxc.beginPath(); fxc.moveTo(x, y); fxc.lineTo(x + Math.cos(a) * L, y + Math.sin(a) * L); fxc.stroke(); }
+    }
+    fxc.font = "600 13px system-ui, sans-serif"; fxc.fillStyle = "rgba(255,255,255,0.85)";
+    fxc.fillText("SOHO 위성 사진기에 양성자가 부딪쳐 생긴 ‘눈보라’ (실제 2003-10-28 사진에 찍혔다)", 22, h - 92);
+  }
+  const fh = st.flare.h, i = EVENTS.findIndex(e => fh >= e.a && fh <= e.b);
+  if (i !== bannerKey) {
+    bannerKey = i;
+    if (i >= 0) { const e = EVENTS[i]; ban.className = "banner " + e.cls; ban.innerHTML = `<b>${e.t}</b><span>${e.s}</span>`; void ban.offsetWidth; ban.classList.add("on"); }
+    else ban.classList.remove("on");
+  }
 }
 let cmeXv: number | null = null;
 const cmeX = () => cmeXv;
@@ -384,10 +474,24 @@ function updateScene(dt: number) {
   world.earthMat.setFloat("haf0", fl ? haf0(xray(fh)) : 0);
   world.earthMat.setFloat("pca", fl ? Math.max(0, Math.min(1, (Math.log10(pfu) - 1) / 2.4)) : 0); world.earthMat.setFloat("pcaLat", pcaLat);
   // 태양: 지구보다 8 분 19 초 먼저 플레어가 보인다
-  const fs = fl ? Math.max(0, Math.min(1, Math.log10(xray(fh + FLARE.light) / 3e-6) / Math.log10(1.72e-3 / 3e-6))) : 0;
+  const hs = fh + FLARE.light;                                         // 태양에서 본 시각
+  const fs = fl ? Math.max(0, Math.min(1, Math.log10(xray(hs) / 3e-6) / Math.log10(1.72e-3 / 3e-6))) : 0;
   const ring = fl && fh > FLARE.cmeLaunch && fh < FLARE.cmeLaunch + 4 ? 1.1 + (fh - FLARE.cmeLaunch) * 0.75 : 0;
-  world.setSun({ flare: fs ** 1.6, fpos: [-0.134, -0.276], cme: ring, band: fl ? 304 : 171, scale: fl ? 2.4 : 1, t: st.t });
-  flare.set({ h: fh, t: st.t, camPos, P: Pw, E1: W(bas.e1), E2: W(bas.e2), cut: pcaLat, show: fl, showSep: st.show.sep, spiral: st.curCam === "chain" || st.curCam === "sun" || st.curCam === "magneto" });
+  // 모턴 · EIT 파: 플레어 자리에서 원반 위로 약 1000 km/s (태양 반지름을 시간당 5 배쯤)
+  const wave = fl && hs > FLARE.peak - 0.06 && hs < FLARE.peak + 0.45 ? (hs - FLARE.peak + 0.06) * 4.5 : 0;
+  const spike = fl ? Math.max(0, (fs - 0.6) / 0.4) ** 1.5 * (1 + 0.12 * Math.sin(st.t * 23) * Math.sin(st.t * 7.3)) : 0;
+  world.setSun({ flare: fs ** 1.6, fpos: [-0.134, -0.276], cme: ring, band: fl ? 304 : 171, scale: fl ? 2.4 : 1, t: st.t, wave, spike });
+  flare.set({ h: fh, t: st.t, camPos, P: Pw, E1: W(bas.e1), E2: W(bas.e2), cut: pcaLat, show: fl, showSep: st.show.sep, spiral: st.curCam === "chain" || st.curCam === "sun" || st.curCam === "magneto", near: st.curCam === "day" || st.curCam === "pole" ? 0.45 : st.curCam === "sun" ? 0.3 : 1 });
+  if (fl) {
+    if (flarePipe) { const wide = st.curCam === "sun" || st.curCam === "chain"; flarePipe.bloomWeight = wide ? 0.55 + 0.9 * spike : 0.35; flarePipe.bloomThreshold = wide ? 0.45 : 0.8; }
+    if (director) { const s = autoShot(fh); if (s !== st.curCam) setCam(s, true); }
+    // 충격파 도착: 사진기가 흔들린다
+    const sk = Math.exp(-(((fh - FLARE.shock) / 0.06) ** 2)) * (st.playing ? 1 : 0);
+    if (sk > 0.01) cam.targetScreenOffset.set((Math.random() - 0.5) * sk * cam.radius * 0.03, (Math.random() - 0.5) * sk * cam.radius * 0.03);
+    else cam.targetScreenOffset.set(0, 0);
+    fxState = { flash: Math.max(Math.exp(-(((fh - (st.curCam === "sun" ? FLARE.peak - FLARE.light : FLARE.peak)) / 0.022) ** 2)) * 0.55, 0), shock: sk, snow: st.curCam === "sun" ? Math.max(0, Math.min(1, (Math.log10(pfu) - 1) / 2.6)) : 0 };
+  } else fxState = null;
+  followGoal(dt);
   // ① 축 · 자석 · 나침반
   if (m === "dipole") {
     const s = W(frame.spin), p = W(dipoleBasis(frame.psi).p);
@@ -707,11 +811,14 @@ function enter() {
   frame = frameAt(new Date(m === "storm" ? STORMS[st.storm.idx].t0.getTime() + st.storm.h * 3600e3 : m === "flare" ? FLARE.t0 + st.flare.h * 3600e3 : st.date));
   world.setFrame(frame);
   lineKey = ""; updateLines(true);
-  setCam(d.cams[0].k);
+  setFlarePipe(m === "flare");
+  director = false; camGoal = null; cam.targetScreenOffset.set(0, 0);
+  pickCam(d.cams[0].k);
+  if (camGoal) { const g = camGoal as { a: number; b: number; r: number; t: Vector3 }; cam.target = g.t; cam.alpha = g.a; cam.beta = g.b; cam.radius = g.r; camGoal = null; }
   panelDirty = true;
 }
 $("tabs").addEventListener("click", e => { const b = (e.target as HTMLElement).closest("button"); if (!b) return; st.tab = +b.dataset.i!; location.hash = SCENES[st.tab].id; tabs(); enter(); });
-$("cams").addEventListener("click", e => { const b = (e.target as HTMLElement).closest("button"); if (b) setCam(b.dataset.k!); });
+$("cams").addEventListener("click", e => { const b = (e.target as HTMLElement).closest("button"); if (b) pickCam(b.dataset.k!); });
 function setPlaying(v: boolean) { st.playing = v; $("pause").setAttribute("aria-pressed", String(!v)); $("pause").textContent = v ? "❚❚ 멈춤" : "▶ 계속"; }
 $("pause").addEventListener("click", () => setPlaying(!st.playing));
 $("rate").addEventListener("change", e => { st.rate = +(e.target as HTMLSelectElement).value; });
@@ -731,8 +838,9 @@ engine.runRenderLoop(() => {
   if (panelClock > 0.25 || panelDirty) { panelClock = 0; panelDirty = false; drawPanel(); }
   scene.render();
   placeTags();
+  drawFx();
 });
 const hi = SCENES.findIndex(s => "#" + s.id === location.hash);
 if (hi >= 0) st.tab = hi;
 tabs(); enter(); setPlaying(true);
-(window as any).MagApp = { st, scene, engine, setCam, enter, cam, gcam, world, mag, belts, aur, flare, get shell() { return shell; }, get frame() { return frame; }, LinesMeshType: null as unknown as LinesMesh };
+(window as any).MagApp = { st, scene, engine, setCam, pickCam, enter, cam, gcam, world, mag, belts, aur, flare, get shell() { return shell; }, get frame() { return frame; }, LinesMeshType: null as unknown as LinesMesh };

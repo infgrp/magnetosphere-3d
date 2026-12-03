@@ -161,3 +161,14 @@ table.mini th { color: var(--muted); font-weight: 600; }
 .live .btn { font-size: 13px; padding: 5px 10px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--muted); }
 .legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: 3px; }
+
+/* 플레어 장면의 화면 효과 · 사건 자막 */
+.fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.banner { position: absolute; left: 50%; top: 15%; transform: translate(-50%, -12px) scale(.96); opacity: 0; pointer-events: none; text-align: center;
+  transition: opacity .5s ease, transform .6s cubic-bezier(.2,.9,.3,1.2); max-width: 86%; }
+.banner.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.banner b { display: block; font: 800 clamp(22px, 3.2vw, 40px)/1.2 system-ui, sans-serif; letter-spacing: .01em; color: #fff;
+  text-shadow: 0 0 18px var(--bc, #ff9a3c), 0 0 42px var(--bc, #ff9a3c), 0 2px 4px rgba(0,0,0,.8); }
+.banner span { display: inline-block; margin-top: 6px; padding: 3px 12px; border-radius: 9px; font: 600 clamp(12px, 1.2vw, 15px)/1.4 system-ui, sans-serif;
+  color: #f4f8ff; background: rgba(5, 15, 30, .55); border: 1px solid rgba(255,255,255,.18); }
+.banner.hot { --bc: #ff7a2a; } .banner.cyan { --bc: #59c8ff; } .banner.pink { --bc: #ff5ec8; } .banner.green { --bc: #4dff9a; }
