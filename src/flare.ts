@@ -126,6 +126,8 @@ export interface Flare {
   /** CME 앞면이 태양에서 간 비율 (0 → 1: 지구 도착) */
   cmeU: number;
   set(o: { h: number; t: number; camPos: Vector3; P: Vector3; E1: Vector3; E2: Vector3; cut: number; show: boolean; showSep: boolean; spiral: boolean; near: number }): void;
+  /** 자기 폭풍 장면: CME 구름만 (태양 자리에서 앞면까지 거리 lead, 밝기 amt) */
+  stormCloud(o: { on: boolean; lead: number; amt: number; t: number }): void;
   /** 파커 나선의 조절점 (장면 좌표) */
   ctrl: Vector3;
 }
@@ -173,6 +175,11 @@ export function makeFlare(scene: Scene): Flare {
 
   const F: Flare = {
     front, sep, cap, cloud, spiral, ctrl, cmeTag: null, cmeU: 0,
+    stormCloud(o) {
+      cloud.setEnabled(o.on && o.amt > 0.005);
+      if (!o.on) return;
+      clm.setFloat("lead", o.lead); clm.setFloat("time", o.t); clm.setFloat("amt", o.amt);
+    },
     set(o) {
       // CME: 태양 반지름(장면 8)에서 출발, 처음에 빠르고 차츰 느려진다 (태양풍에 끌려서)
       const u = (o.h - FLARE.cmeLaunch) / (FLARE.shock - FLARE.cmeLaunch), sw = Math.sin((48 * Math.PI) / 180);

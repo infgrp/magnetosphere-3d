@@ -166,7 +166,7 @@ function applyVis() {
   const lines = m === "aurora" ? s.linesAur : pole ? false : s.lines;
   mag.cut = s.cut && mag3;
   mag.setLineAlpha(m === "aurora" ? 0.45 : m === "belts" || near ? 0.35 : 1);
-  mag.show({ mp: mag3 && s.mp, bs: mag3 && s.bs, lines, wind: mag3 && s.wind, imf: mag3 && s.imf, ps: mag3 && s.ps, rc: stormy(m) && !pole && !(fl && st.curCam === "day") ? s.rc : false, cme: m === "storm" && !near, xline: mag3 && e.bz < -1 && s.lines });
+  mag.show({ mp: mag3 && s.mp, bs: mag3 && s.bs, lines, wind: mag3 && s.wind, imf: mag3 && s.imf, ps: mag3 && s.ps, rc: stormy(m) && !pole && !(fl && st.curCam === "day") ? s.rc : false, cme: false, xline: mag3 && e.bz < -1 && s.lines });
   belts.mesh.setEnabled((m === "belts" || (m === "storm" && !pole) || (fl && st.curCam === "magneto")) && s.belts && belts.ready);
   belts.showParticles(m === "belts" && s.parts);
   const showAur = m === "aurora" || stormy(m) || (m === "magneto" && e.kp > 3);
@@ -274,10 +274,44 @@ let camGoal: { a: number; b: number; r: number; t: Vector3 } | null = null;
 function autoShot(h: number) {
   return h < 1.19 ? "sun" : h < 1.3 ? "chain" : h < 1.75 ? "day" : h < 3 ? "pole" : h < 19.6 ? "chain" : h < 26 ? "magneto" : h < 34.4 ? "pole" : h < 36 ? "sun" : "magneto";
 }
+
+/* 자기 폭풍 장면의 자동 연출 · 사건 자막: 시나리오의 시계열에서 사건 시각을 찾아 만든다 */
+type Ev = { a: number; b: number; t: string; s: string; cls: string };
+const stormCache = new Map<number, { ev: Ev[]; tmin: number }>();
+function stormInfo() {
+  const idx = st.storm.idx, hit = stormCache.get(idx); if (hit) return hit;
+  const S = STORMS[idx], N = S.dst.length, T = (i: number) => i * S.dt, i0 = Math.round(S.shock / S.dt);
+  const first = (f: (i: number) => boolean, from = i0) => { for (let i = from; i < N; i++) if (f(i)) return i; return -1; };
+  let vmax = 0, r0min = 99, im = 0;
+  for (let i = i0; i < Math.min(N, i0 + 60); i++) vmax = Math.max(vmax, S.v[i]);
+  for (let i = i0; i < Math.min(N, i0 + 30); i++) r0min = Math.min(r0min, S.R0[i]);
+  for (let i = 0; i < N; i++) if (S.dst[i] < S.dst[im]) im = i;
+  const r0pre = S.R0[Math.max(0, i0 - 4)], ev: Ev[] = [];
+  ev.push({ a: S.shock - 2.6, b: S.shock - 0.6, t: "☄ CME 접근", s: `앞의 충격파가 초속 약 ${Math.round(vmax / 50) * 50} km 로 다가온다 — 수십억 톤의 자기 구름`, cls: "hot" });
+  ev.push({ a: S.shock - 0.03, b: S.shock + 0.9, t: "💢 CME 충돌 — 급시작!", s: `자기권계면이 지구 반지름 ${r0pre.toFixed(1)} 배 → ${r0min.toFixed(1)} 배 거리까지 눌렸다`, cls: "hot" });
+  const iS = first(i => S.bz[i] < -15);
+  if (iS >= 0) ev.push({ a: T(iS), b: T(iS) + 1.6, t: "🧲 남쪽 IMF — 문이 열렸다", s: `Bz ${S.bz[iS].toFixed(0)} nT: 태양풍 자기장이 지구 자기장과 재결합해 에너지가 쏟아져 들어온다`, cls: "pink" });
+  const iG = first(i => S.R0[i] < 6.6);
+  if (iG >= 0) ev.push({ a: T(iG), b: T(iG) + 1.6, t: "🛰 정지 궤도가 자기권 밖으로", s: "자기권계면이 6.6 Re 안쪽까지 — 위성이 태양풍에 그대로 드러난다", cls: "hot" });
+  const iO = first(i => S.outer[i] < 0.2);
+  if (iO >= 0) ev.push({ a: T(iO), b: T(iO) + 1.6, t: "⚠ 바깥 밴 앨런대가 비었다", s: "눌린 자기권계면 밖으로 전자가 빠져나갔다 (자기권계면 그림자 손실)", cls: "cyan" });
+  const iK = first(i => S.kp[i] >= 8.6);
+  if (iK >= 0) ev.push({ a: T(iK), b: T(iK) + 1.8, t: "🌌 오로라가 낮은 위도까지", s: `Kp ${S.kp[iK].toFixed(1)} — 오로라 타원이 지자기 위도 ${ovalLat(S.kp[iK]).night.toFixed(0)}° 까지 내려왔다`, cls: "green" });
+  ev.push({ a: T(im) - 0.5, b: T(im) + 1.8, t: `🔥 폭풍 절정 — Dst ${Math.round(S.dst[im])} nT`, s: "고리 전류가 가장 세다: 그만큼 지표 자기장이 약해졌다", cls: "hot" });
+  const iR = first(i => S.outer[i] > 1.3, im);
+  if (iR >= 0) ev.push({ a: T(iR), b: T(iR) + 2, t: "⚡ 바깥 띠가 다시 찬다 — 더 세게", s: "파동이 전자를 가속해 ‘킬러 전자’가 늘어난다 (위성에 위험)", cls: "cyan" });
+  ev.sort((p, q) => p.a - q.a);
+  for (let k = 0; k < ev.length - 1; k++) if (ev[k + 1].a < ev[k].b) { const d = ev[k].b - ev[k + 1].a; ev[k + 1].a += d; ev[k + 1].b += d; }
+  const info = { ev, tmin: T(im) }; stormCache.set(idx, info); return info;
+}
+function stormShot(h: number) {
+  const S = STORMS[st.storm.idx], tm = stormInfo().tmin, mid = S.shock + (tm - S.shock) * 0.5;
+  return h < S.shock - 1.4 ? "approach" : h < S.shock + 1.4 ? "impact" : h < mid ? "wide" : h < tm - 0.8 ? "pole" : h < tm + 5 ? "belts" : h < tm + 14 ? "pole" : "wide";
+}
 /** 시점 단추: "auto" 는 자동 연출 */
 function pickCam(k: string) {
   director = k === "auto";
-  if (director) setCam(autoShot(st.flare.h), true); else { camGoal = null; setCam(k); }
+  if (director) setCam(mode() === "storm" ? stormShot(st.storm.h) : autoShot(st.flare.h), true); else { camGoal = null; setCam(k); }
 }
 function stopDirector() {
   if (!director && !camGoal) return;
@@ -316,6 +350,8 @@ function setCam(k: string, smooth = false) {
     case "magneto:cut": cam.target = new Vector3(-14, 0, 0); cam.alpha = Math.PI / 2 + 0.06; cam.beta = Math.PI / 2 - 0.08; cam.radius = 92; st.show.cut = true; break;
     case "magneto:sun": cam.target = T0; cam.alpha = 0.32; cam.beta = 1.3; cam.radius = 62; break;
     case "magneto:tail": cam.target = new Vector3(-10, 0, 0); cam.alpha = Math.PI - 0.42; cam.beta = 1.2; cam.radius = 78; break;
+    case "storm:approach": fromDir(new Vector3(0.12, 0.42, 1), 178, new Vector3(68, 0, 0)); break;
+    case "storm:impact": fromDir(new Vector3(0.62, 0.34, 1), 50, new Vector3(5, 0, 0)); break;
     case "storm:near": cam.target = T0; cam.alpha = Math.PI / 2 + 0.5; cam.beta = 1.1; cam.radius = 30; break;
     case "aurora:space": case "storm:pole": fromDir(P.scale(Math.cos(0.5)).subtract(E1.scale(Math.sin(0.5))), 3.7); break;
     case "aurora:iss": {
@@ -379,7 +415,7 @@ function flareRate(h: number) {
   return h < FLARE.peak - FLARE.light - 0.1 ? 0.06 : h < FLARE.sepOnset ? 1 / 60 : h < 4 ? 0.12 : h < FLARE.shock - 0.6 ? 0.9 : h < FLARE.shock + 1.5 ? 0.15 : 0.5;
 }
 /* ── 화면 효과: X선 도착 섬광 · 충격파 섬광 · SOHO 사진기의 ‘양성자 눈보라’ · 사건 자막 ── */
-let fxState: { flash: number; shock: number; snow: number } | null = null;
+let fxState: { flash: number; shock: number; snow: number; alarm?: number } | null = null;
 const fx = $<HTMLCanvasElement>("fx"), fxc = fx.getContext("2d")!;
 const EVENTS: { a: number; b: number; t: string; s: string; cls: string }[] = [
   { a: FLARE.peak - FLARE.light - 0.03, b: FLARE.peak - 0.01, t: "💥 X17.2 플레어 폭발", s: "활동 영역 10486 — GOES 관측 사상 손꼽히는 대형 플레어. 빛은 8 분 19 초 뒤 지구에", cls: "hot" },
@@ -408,6 +444,12 @@ function drawFx() {
     g.addColorStop(0, "rgba(255,140,60,0)"); g.addColorStop(1, `rgba(255,120,40,${f.shock * 0.35})`);
     fxc.fillStyle = g; fxc.fillRect(0, 0, w, h);
   }
+  if (f.alarm && f.alarm > 0.01) {
+    // 큰 폭풍의 주상: 화면 가장자리가 붉게 맥박친다
+    const p = f.alarm * (0.55 + 0.45 * Math.sin(st.t * 3.2)), g = fxc.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.38, w / 2, h / 2, Math.max(w, h) * 0.78);
+    g.addColorStop(0, "rgba(255,40,30,0)"); g.addColorStop(1, `rgba(255,40,30,${p * 0.32})`);
+    fxc.fillStyle = g; fxc.fillRect(0, 0, w, h);
+  }
   if (f.snow > 0) {
     // 2003-10-28 SOHO/LASCO 사진: 양성자가 사진기 센서에 부딪쳐 흰 점 · 짧은 줄이 눈보라처럼 찍혔다
     const n = Math.round(f.snow * 900);
@@ -420,10 +462,11 @@ function drawFx() {
     fxc.font = "600 13px system-ui, sans-serif"; fxc.fillStyle = "rgba(255,255,255,0.85)";
     fxc.fillText("SOHO 위성 사진기에 양성자가 부딪쳐 생긴 ‘눈보라’ (실제 2003-10-28 사진에 찍혔다)", 22, h - 92);
   }
-  const fh = st.flare.h, i = EVENTS.findIndex(e => fh >= e.a && fh <= e.b);
-  if (i !== bannerKey) {
-    bannerKey = i;
-    if (i >= 0) { const e = EVENTS[i]; ban.className = "banner " + e.cls; ban.innerHTML = `<b>${e.t}</b><span>${e.s}</span>`; void ban.offsetWidth; ban.classList.add("on"); }
+  const evs = mode() === "flare" ? EVENTS : stormInfo().ev, fh = curH(), i = evs.findIndex(e => fh >= e.a && fh <= e.b);
+  const key = i < 0 ? -1 : mode() === "flare" ? i : 1000 * (st.storm.idx + 1) + i;
+  if (key !== bannerKey) {
+    bannerKey = key;
+    if (i >= 0) { const e = evs[i]; ban.className = "banner " + e.cls; ban.innerHTML = `<b>${e.t}</b><span>${e.s}</span>`; void ban.offsetWidth; ban.classList.add("on"); }
     else ban.classList.remove("on");
   }
 }
@@ -433,7 +476,7 @@ function updateScene(dt: number) {
   const m = mode();
   if (st.playing) {
     st.t += dt;
-    if (m === "storm") { const S = STORMS[st.storm.idx]; st.storm.h = Math.min(S.hours, st.storm.h + dt * st.storm.rate); if (st.storm.h >= S.hours) st.storm.h = 0; }
+    if (m === "storm") { const S = STORMS[st.storm.idx], d = st.storm.h - S.shock, k = d > -0.35 && d < 0.6 ? 0.22 : d < -3 ? 2.5 : 1; st.storm.h = Math.min(S.hours, st.storm.h + dt * st.storm.rate * k); if (st.storm.h >= S.hours) st.storm.h = 0; }
     else if (m === "flare") { st.flare.h += dt * flareRate(st.flare.h) * st.flare.speed; if (st.flare.h >= FLARE.hours) st.flare.h = 0; }
     else st.date += dt * 1000 * st.rate;
   }
@@ -451,14 +494,18 @@ function updateScene(dt: number) {
   if (m === "storm") {
     const S = STORMS[st.storm.idx], h = st.storm.h;
     mag.rcAmt = Math.min(1, Math.max(0, -(e.dst ?? 0) / 400));
-    cmeXv = h < S.shock + 0.5 ? 160 * (1 - h / S.shock) : null;
+    cmeXv = h < S.shock - 0.2 ? 13 + 147 * (1 - h / S.shock) : null;
+    mag.hit = h < S.shock - 0.02 ? 0 : Math.exp(-(((h - S.shock) / 0.3) ** 2));
+    mag.alarm = Math.max(0, Math.min(1, (7.2 - e.R0) / 1.4));
   } else if (m === "flare") {
     // CME: 11:0x UT 에 태양을 떠나 19 시간 뒤 지구에 — 멀어질수록 부풀어 오른다
     const h = st.flare.h, u = (h - FLARE.cmeLaunch) / (FLARE.shock - FLARE.cmeLaunch);
     mag.rcAmt = Math.min(1, Math.max(0, -(e.dst ?? 0) / 400));
     cmeXv = u > 0 && h < FLARE.shock + 0.5 ? FLARE.sunX * (1 - u) - 4 : null;
     mag.cmeK = 0.12 + 0.88 * Math.min(1, Math.max(0, u));
-  } else { cmeXv = null; mag.rcAmt = 0.15; }
+    mag.hit = h < FLARE.shock - 0.02 ? 0 : Math.exp(-(((h - FLARE.shock) / 0.3) ** 2));
+    mag.alarm = Math.max(0, Math.min(1, (7.2 - e.R0) / 1.4));
+  } else { cmeXv = null; mag.rcAmt = 0.15; mag.hit = 0; mag.alarm = 0; }
   mag.cmeX = cmeXv;
   updateLines();
   if (m === "magneto" || stormy(m)) mag.tick(st.playing ? Math.min(dt, 0.05) : 0, st.t, camPos);
@@ -473,7 +520,7 @@ function updateScene(dt: number) {
   belts.setOrbits(frame.spin, st.date / 3600e3, (m === "belts" || (m === "storm" && st.curCam !== "pole") || (m === "flare" && st.curCam === "magneto")) && st.show.orbits);
   if (st.curCam === "follow" && m === "belts") cam.target = belts.particles[0].ball.position.clone();
   // 오로라
-  aur.set({ psi: frame.psi, kp: e.kp, t: st.t, hScale: st.ground ? 1 : st.hScale, amt: m === "magneto" ? 0.6 : st.ground ? 2.0 : 1, precip: 0.8, ground: !!st.ground, camPos: scene.activeCamera!.globalPosition });
+  aur.set({ psi: frame.psi, kp: e.kp, t: st.t, hScale: st.ground ? 1 : st.hScale, amt: m === "magneto" ? 0.6 : st.ground ? 2.0 : stormy(m) ? 1 + 0.8 * Math.max(0, Math.min(1, (e.kp - 6) / 3)) : 1, precip: 0.8, ground: !!st.ground, camPos: scene.activeCamera!.globalPosition });
   world.earthMat.setFloat("lights", st.ground ? 0.07 : 1); world.earthMat.setFloat("rim", st.ground ? 0 : 1);
   // 지표 자기장 지도 · 플레어의 전리층 효과
   const bas = dipoleBasis(frame.psi), Pw = W(bas.p);
@@ -500,6 +547,17 @@ function updateScene(dt: number) {
     if (sk > 0.01) cam.targetScreenOffset.set((Math.random() - 0.5) * sk * cam.radius * 0.03, (Math.random() - 0.5) * sk * cam.radius * 0.03);
     else cam.targetScreenOffset.set(0, 0);
     fxState = { flash: Math.max(Math.exp(-(((fh - (st.curCam === "sun" ? FLARE.peak - FLARE.light : FLARE.peak)) / 0.022) ** 2)) * 0.55, 0), shock: sk, snow: st.curCam === "sun" ? Math.max(0, Math.min(1, (Math.log10(pfu) - 1) / 2.6)) : 0 };
+  } else if (m === "storm") {
+    const S = STORMS[st.storm.idx], h = st.storm.h, near = st.curCam === "pole" || st.curCam === "belts" || st.curCam === "near";
+    // CME 구름: 태양 자리(장면 x = 170)에서 앞면이 활 모양 충격파(≈13 Re)에 닿는 순간이 급시작. 지나간 뒤 2.5 시간에 걸쳐 흐려진다
+    const front = 13 + 147 * (1 - h / S.shock), fade = Math.min(1, h / 0.4) * (h < S.shock ? 1 : Math.max(0, 1 - (h - S.shock) / 2.5));
+    flare.stormCloud({ on: !near, lead: FLARE.sunX - front, amt: 0.85 * fade * (st.curCam === "impact" ? 0.55 : 1), t: st.t });
+    if (flarePipe) { flarePipe.bloomWeight = near ? 0.28 : 0.4 + 0.6 * mag.hit; flarePipe.bloomThreshold = near ? 0.6 : 0.42; }
+    if (director) { const s = stormShot(h); if (s !== st.curCam) setCam(s, true); }
+    const sk = Math.exp(-(((h - S.shock) / 0.07) ** 2)) * (st.playing ? 1 : 0);
+    if (sk > 0.01) cam.targetScreenOffset.set((Math.random() - 0.5) * sk * cam.radius * 0.035, (Math.random() - 0.5) * sk * cam.radius * 0.035);
+    else cam.targetScreenOffset.set(0, 0);
+    fxState = { flash: Math.exp(-(((h - S.shock) / 0.03) ** 2)) * 0.5, shock: sk, snow: 0, alarm: Math.max(0, Math.min(1, (-(e.dst ?? 0) - 150) / 250)) };
   } else { fxState = null; if (flarePipe && m === "aurora") { flarePipe.bloomWeight = 0.75; flarePipe.bloomThreshold = 0.3; } if (flarePipe && m === "belts") { flarePipe.bloomWeight = 0.6; flarePipe.bloomThreshold = 0.35; } }
   followGoal(dt);
   // ① 축 · 자석 · 나침반
@@ -821,7 +879,7 @@ function enter() {
   frame = frameAt(new Date(m === "storm" ? STORMS[st.storm.idx].t0.getTime() + st.storm.h * 3600e3 : m === "flare" ? FLARE.t0 + st.flare.h * 3600e3 : st.date));
   world.setFrame(frame);
   lineKey = ""; updateLines(true);
-  setFlarePipe(m === "flare" || m === "aurora" || m === "belts");
+  setFlarePipe(m === "flare" || m === "aurora" || m === "belts" || m === "storm");
   director = false; camGoal = null; cam.targetScreenOffset.set(0, 0);
   pickCam(d.cams[0].k);
   if (camGoal) { const g = camGoal as { a: number; b: number; r: number; t: Vector3 }; cam.target = g.t; cam.alpha = g.a; cam.beta = g.b; cam.radius = g.r; camGoal = null; }

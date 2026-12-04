@@ -51,6 +51,10 @@ export interface Magneto {
   wind: { v: number; n: number; by: number; bz: number };
   cut: boolean;
   rcAmt: number;           // 고리 전류 세기 (0 ~ 1)
+  /** CME 충격파가 부딪친 순간의 번쩍임 (0 ~ 1) */
+  hit: number;
+  /** 자기권계면이 정지 궤도 안까지 눌린 정도 (0 ~ 1) — 붉게 달아오른다 */
+  alarm: number;
   cmeX: number | null;     // CME 앞면 x (없으면 null)
   /** CME 크기 배율 (없으면 거리로 어림) */
   cmeK: number | null;
@@ -109,7 +113,7 @@ export function makeMagneto(scene: Scene): Magneto {
   const vis = { mp: true, bs: true, lines: true, wind: true, imf: true, rc: false, ps: true, cme: false, xline: false };
 
   const M: Magneto = {
-    wind: { v: 400, n: 5, by: 0, bz: -2 }, cut: false, rcAmt: 0.2, cmeX: null, cmeK: null, R0: 10, lineAlpha: 1,
+    wind: { v: 400, n: 5, by: 0, bz: -2 }, cut: false, rcAmt: 0.2, hit: 0, alarm: 0, cmeX: null, cmeK: null, R0: 10, lineAlpha: 1,
     meshes: { mp, bs },
     setShape(R0, tl) {
       M.R0 = R0; tailLen = tl;
@@ -212,7 +216,12 @@ export function makeMagneto(scene: Scene): Magneto {
         }
         psMesh.updateVerticesData("position", pp);
       }
-      rcMat.setFloat("amt", 0.25 + 1.6 * M.rcAmt);
+      rcMat.setFloat("amt", 0.25 + 1.6 * M.rcAmt); rcMat.setFloat("px", 2.2 + 0.5 * M.rcAmt);
+      // 충돌 · 압축: 자기권계면이 하얗게 번쩍였다가, 정지 궤도 안까지 눌린 동안 붉게 맥박친다
+      const hot = Math.max(M.hit, M.alarm * (0.75 + 0.25 * Math.sin(t * 5)));
+      mpMat.setColor3("col", Color3.Lerp(new Color3(0.25, 0.75, 1.0), M.hit > M.alarm ? new Color3(1, 0.95, 0.85) : new Color3(1, 0.3, 0.18), Math.min(1, hot)));
+      mpMat.setFloat("amt", 1 + 1.8 * M.hit + 0.9 * M.alarm);
+      bsMat.setFloat("amt", 0.55 + 1.8 * M.hit + 0.3 * M.alarm);
       rcMesh.rotation.y = -t * 0.15;                                       // 양이온은 서쪽으로 돈다
       rcNode.rotation.z = -cfgPsi;                                        // 쌍극자 축을 따라 기운다
       if (M.cmeX !== null) { const k = M.cmeK ?? Math.max(0.25, Math.min(1, M.cmeX / 160 + 0.35)); cme.position.set(M.cmeX + 4, 0, 0); cme.scaling.set(5 * k, 34 * k + 6, 34 * k + 6); cmeMat.setFloat("amt", 0.55); }
