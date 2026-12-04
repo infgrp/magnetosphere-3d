@@ -10,6 +10,61 @@ import { SH, type ShellResult } from "./shellSpec";
 import type { V3 } from "./geo";
 import { W } from "./world";
 
+/* 빛나는 띠 (부피 광선 추적): 편심 쌍극자 좌표에서 L = r / cos²λ 로 밀도를 정해 시선 따라 더한다
+ *  안쪽 띠(양성자) L ≈ 1.6, 바깥 띠(전자) L ≈ 4.6, 그 사이 틈. 같은 L 의 자기력선을 따라 퍼지므로 단면이 초승달 모양이 된다.
+ *  카메라 쪽 부채꼴을 잘라 내면 그 단면이 보인다 */
+Effect.ShadersStore.beltVolVertexShader = `
+precision highp float; attribute vec3 position; uniform mat4 world; uniform mat4 worldViewProjection; varying vec3 vP;
+void main() { vP = (world * vec4(position, 1.0)).xyz; gl_Position = worldViewProjection * vec4(position, 1.0); }`;
+Effect.ShadersStore.beltVolFragmentShader = `
+precision highp float; varying vec3 vP;
+uniform vec3 camPos; uniform vec3 P; uniform vec3 E1; uniform vec3 E2; uniform vec3 C0; uniform float time; uniform vec4 amp; uniform float lshift; uniform float cut; uniform float amt; uniform float Rv;
+float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vn(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+void main() {
+  vec3 ro = camPos, rd = normalize(vP - camPos);
+  vec3 oc = ro - C0; float b = dot(oc, rd), c = dot(oc, oc) - Rv * Rv, h = b * b - c;
+  if (h < 0.0) discard;
+  h = sqrt(h); float t0 = max(0.0, -b - h), t1 = -b + h;
+  float be = dot(ro, rd), he = be * be - dot(ro, ro) + 1.0;                 // 지구(반지름 1)에서 멈춘다
+  if (he > 0.0) { float te = -be - sqrt(he); if (te > 0.0) t1 = min(t1, te); }
+  if (t1 <= t0) discard;
+  vec2 cd = normalize(vec2(dot(camPos - C0, E1), dot(camPos - C0, E2)) + 1e-6);
+  float doCut = cut * smoothstep(6.5, 8.0, length(camPos - C0));            // 띠 안에 들어오면 자르지 않는다
+  const int N = 40;
+  float ns = length(camPos - C0) < 8.0 ? 28.0 : 40.0;                     // 화면을 가득 채울 때는 표본을 줄인다
+  float dt = (t1 - t0) / ns, jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < N; i++) {
+    if (float(i) >= ns) break;
+    vec3 p = ro + rd * (t0 + (float(i) + jit) * dt) - C0;
+    float z = dot(p, P), x = dot(p, E1), y = dot(p, E2), r = length(p);
+    if (r < 1.0) continue;
+    float s = z / r, L = r / max(1e-3, 1.0 - s * s), rh = length(vec2(x, y));
+    // 부채꼴 자르기: 카메라 쪽 약 100° (경계는 부드럽게)
+    float keep = 1.0;
+    if (doCut > 0.01 && rh > 1e-4) keep = mix(1.0, smoothstep(0.66, 0.6, dot(vec2(x, y) / rh, cd)), doCut);
+    if (keep < 0.01 || L > 8.5) continue;
+    float az = atan(y, x);
+    float di = exp(-pow((L - 1.6) / 0.36, 2.0)) * exp(-pow(s / 0.45, 2.0)) * smoothstep(1.1, 1.3, L) * amp.x;
+    float Lo = mix(L, 3.2 + (L - 3.2) / 0.75, lshift);
+    float dO = exp(-pow((Lo - 4.6) / 1.0, 2.0)) * exp(-pow(s / 0.58, 2.0)) * amp.y;
+    float ds = exp(-pow((L - 2.8) / 0.35, 2.0)) * exp(-pow(s / 0.5, 2.0)) * amp.z;
+    if (di + dO + ds < 0.004) continue;
+    // 표류하며 흐르는 결: 양성자는 서쪽, 전자는 동쪽으로 (노이즈 한 번으로 둘 다)
+    float n = vn(vec3(L * (L < 2.8 ? 6.0 : 2.4), (az + (L < 2.8 ? 0.06 : -0.1) * time) * (L < 2.8 ? 5.0 : 7.0), s * 5.0));
+    vec3 cO = mix(vec3(0.25, 0.75, 1.0), vec3(0.45, 0.3, 1.0), smoothstep(3.6, 6.0, Lo));   // 안쪽은 하늘색, 바깥은 보랏빛
+    acc += (vec3(1.0, 0.35, 0.08) * di * (0.4 + 1.2 * n) * 0.8 + cO * dO * (0.3 + 1.4 * n * n) * 0.32 + vec3(0.7, 0.45, 1.0) * ds * 0.3) * keep * dt;
+  }
+  // 색을 지키는 톤 매핑: 가장 밝은 채널로 눌러 하얗게 타지 않게
+  acc *= amt;
+  float l = max(acc.r, max(acc.g, acc.b));
+  vec3 o = l > 1e-5 ? acc * (1.0 - exp(-l * 1.6)) / l : vec3(0.0);
+  gl_FragColor = vec4(o * 1.15, 1.0);
+}`;
+
 /* 갇힌 입자 구름: IGRF 표류 껍질 표(magWorker)를 따라 움직인다
  *  posTex: 행 = (L, 자기 경도) 자기력선 하나, 열 = 남쪽 끝 → 북쪽 끝 64 점 (ECEF xyz, |B|)
  *  mirTex: 행 = 같은 자기력선, 열 = 거울점 세기 Bm 단계 → (남 거울점 위치, 북 거울점 위치, 남 손실, 북 손실)
@@ -77,6 +132,8 @@ export interface Belts {
   setEcef(M: V3[]): void;
   ready: boolean;
   tick(t: number): void;
+  /** 빛나는 띠 부피: 켜기 · 카메라 위치 · 카메라 쪽 부채꼴 자르기 · 밝기 */
+  setVolume(o: { on: boolean; camPos: Vector3; cut: boolean; amt: number }): void;
   amp: { inner: number; outer: number; slot: number }; lshift: number; speed: number;
   particles: Particle[];
   resetParticles(L: number, alphaDeg: number): void;
@@ -112,6 +169,14 @@ export function makeBelts(scene: Scene): Belts {
   mesh.material = mat; mesh.isUnIndexed = true; mesh.alwaysSelectAsActiveMesh = true; mesh.isPickable = false;
   let posTex: RawTexture | null = null, mirTex: RawTexture | null = null;
 
+  // 빛나는 띠 부피 (입자 구름과 함께 켜지고 꺼진다)
+  const RV = 8.6;
+  const vol = MeshBuilder.CreateSphere("beltVol", { diameter: 2, segments: 24 }, scene); vol.parent = mesh; vol.scaling.setAll(RV); vol.isPickable = false;
+  const vm = new ShaderMaterial("beltVolM", scene, { vertex: "beltVol", fragment: "beltVol" }, { attributes: ["position"], uniforms: ["world", "worldViewProjection", "camPos", "P", "E1", "E2", "C0", "time", "amp", "lshift", "cut", "amt", "Rv"], needAlphaBlending: true });
+  vm.alphaMode = Constants.ALPHA_ADD; vm.disableDepthWrite = true; vm.backFaceCulling = true; vm.cullBackFaces = false;   // 안쪽 면만 → 카메라가 안에 있어도 그린다
+  vm.setFloat("Rv", RV); vm.setFloat("amt", 1); vm.setFloat("cut", 1);
+  vol.material = vm; vol.alwaysSelectAsActiveMesh = true;
+
   let basis = { p: [0, 0, 1] as V3, e1: [1, 0, 0] as V3, e2: [0, 1, 0] as V3 };
   const toW = (l: V3) => W([l[0] * basis.e1[0] + l[1] * basis.e2[0] + l[2] * basis.p[0], l[0] * basis.e1[1] + l[1] * basis.e2[1] + l[2] * basis.p[1], l[0] * basis.e1[2] + l[1] * basis.e2[2] + l[2] * basis.p[2]]);
 
@@ -146,9 +211,16 @@ export function makeBelts(scene: Scene): Belts {
     },
     setBasis(psi, ecc) {
       basis = { p: [Math.sin(psi), 0, Math.cos(psi)], e1: [Math.cos(psi), 0, -Math.sin(psi)], e2: [0, 1, 0] };
-      void ecc;
+      const c0 = W(ecc);
+      vm.setVector3("P", W(basis.p)); vm.setVector3("E1", W(basis.e1)); vm.setVector3("E2", W(basis.e2)); vm.setVector3("C0", c0);
+      vol.position.copyFrom(c0);
+    },
+    setVolume(o) {
+      vol.setEnabled(o.on); vm.setVector3("camPos", o.camPos); vm.setFloat("cut", o.cut ? 1 : 0); vm.setFloat("amt", o.amt);
+      mat.setFloat("amt", o.on ? 0.12 : 0.2);
     },
     tick(t) {
+      vm.setFloat("time", t); vm.setFloat("lshift", B.lshift); vm.setVector4("amp", new Vector4(B.amp.inner, B.amp.outer, B.amp.slot, 0));
       mat.setFloat("time", t); mat.setFloat("speed", B.speed); mat.setFloat("lshift", B.lshift);
       mat.setVector4("amp", new Vector4(B.amp.inner, B.amp.outer, B.amp.slot, 0));
     },

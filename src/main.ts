@@ -105,7 +105,7 @@ const SAA = { lat: -26, lon: -50 };
 const st = {
   tab: 0, playing: true, rate: 600, date: Date.now(), t: 0,
   sw: { v: 400, n: 5, bz: -3, by: 2 }, live: null as Live | null, liveErr: "",
-  show: { mp: true, bs: true, lines: true, wind: true, imf: true, ps: true, cut: false, ghost: false, needles: true, belts: true, inner: true, outer: true, orbits: true, parts: true, aurora: true, precip: true, rc: true, linesAur: false, poles: true, fmap: false, sep: true },
+  show: { mp: true, bs: true, lines: true, wind: true, imf: true, ps: true, cut: false, ghost: false, needles: true, belts: true, inner: true, outer: true, orbits: true, parts: true, aurora: true, precip: true, rc: true, linesAur: false, poles: true, fmap: false, sep: true, glow: true, bcut: true },
   kp: 4, hScale: 3, beltSpeed: 3, pL: 4, pAlpha: 35,
   storm: { idx: 0, h: 5.2, rate: 0.5 },
   flare: { h: 0.6, speed: 1 }, magMode: 0,
@@ -337,7 +337,7 @@ function setCam(k: string, smooth = false) {
     case "belts:equator": fromDir(P, 20); break;
     case "belts:side": cam.target = T0; cam.alpha = Math.PI / 2; cam.beta = Math.PI / 2 - 0.01; cam.radius = 17; st.show.cut = false; break;
     case "belts:follow": cam.target = belts.particles[0].ball.position.clone(); cam.radius = 4; break;
-    case "belts:saa": fromDir(world.site(SAA.lat, SAA.lon), 4.2); break;
+    case "belts:saa": fromDir(world.site(SAA.lat, SAA.lon), 3.6); break;                    // GPS 궤도(4.17) 고리 안에 들어가지 않게
   }
   if (was) {
     camGoal = { a: cam.alpha, b: cam.beta, r: cam.radius, t: cam.target.clone() };
@@ -468,6 +468,7 @@ function updateScene(dt: number) {
   if (stormy(m)) { const S = curStorm(), h = curH(); belts.amp = { inner: 1, outer: sample(S, h, "outer"), slot: sample(S, h, "slot") * 0.9 }; belts.lshift = sample(S, h, "lshift"); belts.speed = 2.5; }
   else { belts.amp = { inner: st.show.inner ? 1 : 0, outer: st.show.outer ? 1 : 0, slot: 0 }; belts.lshift = 0; belts.speed = st.beltSpeed; }
   belts.tick(st.t);
+  belts.setVolume({ on: st.show.glow, camPos: scene.activeCamera!.globalPosition, cut: m === "belts" && st.show.bcut, amt: m === "belts" ? 1 : 0.6 });
   if (m === "belts" && st.show.parts && st.playing) belts.tickParticles(Math.min(dt, 0.05), st.beltSpeed);
   belts.setOrbits(frame.spin, st.date / 3600e3, (m === "belts" || (m === "storm" && st.curCam !== "pole") || (m === "flare" && st.curCam === "magneto")) && st.show.orbits);
   if (st.curCam === "follow" && m === "belts") cam.target = belts.particles[0].ball.position.clone();
@@ -499,7 +500,7 @@ function updateScene(dt: number) {
     if (sk > 0.01) cam.targetScreenOffset.set((Math.random() - 0.5) * sk * cam.radius * 0.03, (Math.random() - 0.5) * sk * cam.radius * 0.03);
     else cam.targetScreenOffset.set(0, 0);
     fxState = { flash: Math.max(Math.exp(-(((fh - (st.curCam === "sun" ? FLARE.peak - FLARE.light : FLARE.peak)) / 0.022) ** 2)) * 0.55, 0), shock: sk, snow: st.curCam === "sun" ? Math.max(0, Math.min(1, (Math.log10(pfu) - 1) / 2.6)) : 0 };
-  } else { fxState = null; if (flarePipe && m === "aurora") { flarePipe.bloomWeight = 0.75; flarePipe.bloomThreshold = 0.3; } }
+  } else { fxState = null; if (flarePipe && m === "aurora") { flarePipe.bloomWeight = 0.75; flarePipe.bloomThreshold = 0.3; } if (flarePipe && m === "belts") { flarePipe.bloomWeight = 0.6; flarePipe.bloomThreshold = 0.35; } }
   followGoal(dt);
   // ① 축 · 자석 · 나침반
   if (m === "dipole") {
@@ -767,7 +768,7 @@ function controlsFor(m: Mode): Ctl[] {
     { kind: "slider", key: "bs", label: "입자 운동 빠르기", min: 0.5, max: 12, step: 0.5, get: () => st.beltSpeed, set: v => { st.beltSpeed = v; }, fmt: v => `× ${v}` },
     { kind: "slider", key: "pl", label: "시험 전자의 L", min: 2.5, max: 6.5, step: 0.1, get: () => st.pL, set: v => { st.pL = v; belts.resetParticles(st.pL, st.pAlpha); }, fmt: v => v.toFixed(1) },
     { kind: "slider", key: "pa", label: "적도 피치각 α₀", min: 12, max: 85, step: 1, get: () => st.pAlpha, set: v => { st.pAlpha = v; belts.resetParticles(st.pL, st.pAlpha); }, fmt: v => `${v}°`, note: "작으면 극 가까이까지 가서 되튄다 · 너무 작으면(손실 원뿔) 대기에 부딪혀 사라진다" },
-    chk("지표 자기장 세기 지도", "fmap", "#ffb347"), chk("안쪽 띠 (양성자)", "inner", "#ff7a4a"), chk("바깥 띠 (전자)", "outer", "#6fb2ff"), chk("시험 입자 (회전·되튐·표류)", "parts", "#9fe0ff"), chk("위성 궤도", "orbits", "#ffd84a"), chk("자기력선", "lines", "#7fe8ff"),
+    chk("지표 자기장 세기 지도", "fmap", "#ffb347"), chk("안쪽 띠 (양성자)", "inner", "#ff7a4a"), chk("바깥 띠 (전자)", "outer", "#6fb2ff"), chk("빛나는 띠 (부피)", "glow", "#c9a0ff"), chk("단면 잘라 보기", "bcut", "#e8eef8"), chk("시험 입자 (회전·되튐·표류)", "parts", "#9fe0ff"), chk("위성 궤도", "orbits", "#ffd84a"), chk("자기력선", "lines", "#7fe8ff"),
   ];
   if (m === "flare") return [
     { kind: "slider", key: "fs", label: "재생 빠르기", min: 0.25, max: 4, step: 0.25, get: () => st.flare.speed, set: v => { st.flare.speed = v; }, fmt: v => `× ${v}`, note: "빛이 오는 8 분은 1 초 = 1 분, CME 가 오는 동안은 1 초 = 1 시간 쯤으로 저절로 바뀐다" },
@@ -820,7 +821,7 @@ function enter() {
   frame = frameAt(new Date(m === "storm" ? STORMS[st.storm.idx].t0.getTime() + st.storm.h * 3600e3 : m === "flare" ? FLARE.t0 + st.flare.h * 3600e3 : st.date));
   world.setFrame(frame);
   lineKey = ""; updateLines(true);
-  setFlarePipe(m === "flare" || m === "aurora");
+  setFlarePipe(m === "flare" || m === "aurora" || m === "belts");
   director = false; camGoal = null; cam.targetScreenOffset.set(0, 0);
   pickCam(d.cams[0].k);
   if (camGoal) { const g = camGoal as { a: number; b: number; r: number; t: Vector3 }; cam.target = g.t; cam.alpha = g.a; cam.beta = g.b; cam.radius = g.r; camGoal = null; }
